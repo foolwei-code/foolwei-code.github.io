@@ -1,7 +1,7 @@
 +++
 date = '2026-12-03T19:30:00+08:00'
 draft = false
-title = 'Deducing Types'
+title = 'Effecitve Modern C++'
 summary = 'Effective Modern C++ 类型推导专栏'
 description = 'Effective Modern C++ 学习专栏，系统梳理c++11,14并补充17新特性'
 image = '/images/deducing-types.png'
