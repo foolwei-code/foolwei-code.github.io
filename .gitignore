@@ -1,0 +1,4 @@
+# Hugo 构建产物（由 GitHub Actions 生成，不入库）
+public/
+resources/
+.hugo_build.lock
