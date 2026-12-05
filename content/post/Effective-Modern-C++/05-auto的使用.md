@@ -1,6 +1,6 @@
 +++
 date = '2026-12-05T10:59:05+08:00'
-draft = true
+draft = false
 title = 'Auto的使用'
 summary = 'Effective Modern C++ Item5'
 +++
