@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="utf-8" standalone="yes"?>
+<rss version="2.0" xmlns:atom="http://www.w3.org/2005/Atom">
+  <channel>
+    <title>High Performance Component on Konger&#39;s blog</title>
+    <link>https://foolwei-code.github.io/post/high-performance-component/</link>
+    <description>Recent content in High Performance Component on Konger&#39;s blog</description>
+    <generator>Hugo</generator>
+    <language>zh-cn</language>
+    <lastBuildDate>Sun, 06 Dec 2026 14:21:01 +0800</lastBuildDate>
+    <atom:link href="https://foolwei-code.github.io/post/high-performance-component/index.xml" rel="self" type="application/rss+xml" />
+    <item>
+      <title>原子操作CAS与锁的实现</title>
+      <link>https://foolwei-code.github.io/post/high-performance-component/%E5%8E%9F%E5%AD%90%E6%93%8D%E4%BD%9Ccas%E4%B8%8E%E9%94%81%E7%9A%84%E5%AE%9E%E7%8E%B0/</link>
+      <pubDate>Sat, 05 Dec 2026 21:24:25 +0800</pubDate>
+      <guid>https://foolwei-code.github.io/post/high-performance-component/%E5%8E%9F%E5%AD%90%E6%93%8D%E4%BD%9Ccas%E4%B8%8E%E9%94%81%E7%9A%84%E5%AE%9E%E7%8E%B0/</guid>
+      <description>该blog将会介绍原子性，缓存一致性，内存序，锁等知识点</description>
+    </item>
+  </channel>
+</rss>

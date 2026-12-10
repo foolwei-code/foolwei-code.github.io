@@ -5,8 +5,7 @@
 
 {{ if ne (len $pinned) 0}}
 {{ else }}
-{{ $section = .Site.GetPage "/post" }}
-{{ $section = $section.RegularPages }}
+{{ $section = where .Site.RegularPages "Section" "post" }}
 {{ $section_title = "Popular posts" }}
 {{ end }}
 <div>
@@ -61,7 +60,7 @@
               <div class="text-gray text-small mb-2">{{ . }}</div>
               {{ end }}
               <ul class="list-style-none f6 mb-0 pl-0">
-                {{ range $dir.RegularPages }}
+                {{ range $dir.RegularPagesRecursive }}
                 <li class="mb-1">
                   <svg class="octicon octicon-file text-gray mr-1" viewBox="0 0 16 16" width="16" height="16" aria-hidden="true">
                     <path fill-rule="evenodd"
@@ -74,7 +73,7 @@
               </ul>
             </div>
           </div>
-          <span class="Counter ml-3 flex-shrink-0">{{ len $dir.RegularPages }} 篇</span>
+          <span class="Counter ml-3 flex-shrink-0">{{ len $dir.RegularPagesRecursive }} 篇</span>
         </div>
         {{ end }}
       </div>
@@ -131,7 +130,7 @@
       </div>
     </div>
 
-    {{ $section := (.Site.GetPage "/post").RegularPages }}
+    {{ $section := where .Site.RegularPages "Section" "post" }}
     <div class="mt-4 position-relative" id="contributions" data='[{{ range $index, $elem := $section }}
 {
   "title": "{{ .Title }}",
