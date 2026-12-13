@@ -1,7 +1,7 @@
 +++
 date = '2026-12-03T23:42:47+08:00'
 draft = false
-title = '理解dectltype'
+title = '理解decltype'
 summary = 'Effective Modern C++ Item3'
 weight = 3
 +++
@@ -42,6 +42,19 @@ if (v[0] == 0) ...              // decltype(v[0]) 是 int&
 
 > 到这里为止，没有任何奇怪之处。
 
+### 一个容易被忽略的性质：`decltype` 不求值
+
+`decltype` 的操作数是**未求值操作数**（unevaluated operand），编译器只分析类型，不会真的执行表达式：
+
+```cpp
+int f();          // 只声明，不定义
+
+decltype(f()) x;  // 合法：x 是 int，f 从未被调用
+decltype(f()) y;  // 也不会产生未定义符号错误
+```
+
+这条性质让 `decltype` 可以安全地出现在类型别名、模板元编程等「只需要类型」的位置。
+
 ---
 
 ## 核心用途：返回类型依赖于形参的函数模板
@@ -50,7 +63,7 @@ C++11 中 `decltype` 最主要的用途，是声明**返回类型依赖于形参
 
 ### 问题背景
 
-写一个函数：接收容器和索引，认证用户后返回 `c[i]`。返回类型应与 `operator[]` 的返回类型一致。
+写一个函数：接收容器和索引，先调用 `authenticateUser()` 完成校验，再返回 `c[i]`。返回类型应与 `operator[]` 的返回类型一致。
 
 - 对大多数容器（如 `std::deque`），`operator[]` 返回 `T&`
 

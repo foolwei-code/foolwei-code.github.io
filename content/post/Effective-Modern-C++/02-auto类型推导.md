@@ -2,7 +2,7 @@
 date = '2026-12-03T19:44:41+08:00'
 draft = false
 title = 'Auto类型推导'
-summary = 'Effetive Modern C++ Item2'
+summary = 'Effective Modern C++ Item2'
 weight = 2
 +++
 
@@ -36,7 +36,7 @@ f(expr);  // 用 expr 推导 T 和 ParamType
 例如:
 
 ```cpp
-auto x = 27
+auto x = 27;
 ```
 
 等价于概念上的：
@@ -121,10 +121,18 @@ int x4{ 27 };
 auto x1 = 27;      // 类型：int，值：27
 auto x2(27);       // 同上
 auto x3 = { 27 };  // 类型：std::initializer_list<int>，值：{ 27 }
-auto x4{ 27 };     // 同上
+auto x4{ 27 };     // C++11/14：std::initializer_list<int>；C++17 起：int
 ```
 
-> **关键差异**：后两种使用花括号初始化的声明，`auto` 被推导为 `std::initializer_list<int>`，而非 `int`。
+> **关键差异**：带 `=` 的花括号初始化（`x3`）在**所有标准版本**下都推导为 `std::initializer_list<int>`；而不带 `=` 的 `x4` 在 C++11/14 下同样是 `initializer_list`，**从 C++17 起改为推导出 `int`**（前提是花括号内只有一个元素，且该元素可精确表示）。
+
+C++17 的这条改动容易让人误判，实测时务必确认所用标准：
+
+```cpp
+auto a{ 27 };      // C++17: int          C++11/14: std::initializer_list<int>
+auto b = { 27 };   // 始终是 std::initializer_list<int>
+auto c{ 1, 2 };    // 始终错误：多元素不能用不带 = 的花括号初始化 auto
+```
 
 ### 推导失败的例子
 

@@ -57,6 +57,22 @@ auto r3 = lockAndCall(f3, f3m, nullptr);  // 正确，ptr 为 std::nullptr_t
 
 ---
 
+## 补充：几个容易忽略的细节
+
+```cpp
+static_assert(sizeof(nullptr) == sizeof(void*));   // 实现上通常成立
+std::nullptr_t np = nullptr;                       // 可以存起来
+bool b = nullptr;                                  // false，可隐式转 bool
+
+if (ptr == nullptr) { ... }   // 推荐写法
+if (ptr) { ... }              // 更简洁，但只适用于判断「非空」
+```
+
+- `NULL` 本质是宏（`#define NULL 0` 或 `0L`），从 C 继承而来；在 C 里 `void*` 能隐式转其他指针，所以 `NULL` 是整型没问题，但 C++ 的类型系统更严格，这个历史包袱就成了坑。
+- `nullptr` 有确定类型 `std::nullptr_t`，因此在模板推导、`decltype`、重载决议里都有稳定的行为——这正是它在泛型代码里不可替代的原因。
+
+---
+
 ## 记住
 
 - 需要空指针时用 `nullptr`，不用 `0` 或 `NULL`
