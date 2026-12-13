@@ -3,6 +3,7 @@ date = '2026-12-05T10:59:05+08:00'
 draft = false
 title = 'Auto的使用'
 summary = 'Effective Modern C++ Item5'
+weight = 5
 +++
 
 # 条款五：优先考虑 auto 而非显式类型声明

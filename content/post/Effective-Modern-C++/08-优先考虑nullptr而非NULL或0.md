@@ -3,6 +3,7 @@ date = '2026-12-10T23:46:34+08:00'
 draft = false
 title = '优先考虑nullptr而非NULL或0'
 summary = 'Effective Modern C++'
+weight = 8
 +++
 
 # 条款八：优先考虑 nullptr 而非 0 和 NULL

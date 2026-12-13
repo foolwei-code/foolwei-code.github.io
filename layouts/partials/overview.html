@@ -60,7 +60,8 @@
               <div class="text-gray text-small mb-2">{{ . }}</div>
               {{ end }}
               <ul class="list-style-none f6 mb-0 pl-0">
-                {{ range $dir.RegularPagesRecursive }}
+                {{ $seriesPosts := $dir.RegularPagesRecursive }}
+                {{ range first 4 $seriesPosts }}
                 <li class="mb-1">
                   <svg class="octicon octicon-file text-gray mr-1" viewBox="0 0 16 16" width="16" height="16" aria-hidden="true">
                     <path fill-rule="evenodd"
@@ -68,6 +69,15 @@
                     </path>
                   </svg>
                   <a class="muted-link" href="{{ .RelPermalink }}">{{ .Title }}</a>
+                </li>
+                {{ end }}
+                {{ if gt (len $seriesPosts) 4 }}
+                <li class="mb-1">
+                  <svg class="octicon octicon-ellipsis text-gray mr-1" viewBox="0 0 16 16" width="16" height="16" aria-hidden="true">
+                    <path d="M8 9a1.5 1.5 0 100-3 1.5 1.5 0 000 3zM1.5 9a1.5 1.5 0 100-3 1.5 1.5 0 000 3zm13 0a1.5 1.5 0 100-3 1.5 1.5 0 000 3z">
+                    </path>
+                  </svg>
+                  <a class="muted-link" href="{{ $dir.RelPermalink }}">还有 {{ sub (len $seriesPosts) 4 }} 篇</a>
                 </li>
                 {{ end }}
               </ul>

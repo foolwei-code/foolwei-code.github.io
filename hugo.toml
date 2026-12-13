@@ -5,6 +5,12 @@ theme = 'github-style'
 pygmentsCodeFences = true
 pygmentsUseClasses = true
 
+# 允许 Markdown 中的原始 HTML 通过（InkMark 插入的 <img> 标签依赖此项）
+[markup]
+  [markup.goldmark]
+    [markup.goldmark.renderer]
+      unsafe = true
+
 [params]
   author = 'Konger'
   description = 'In solitude, where we are least alone.'

@@ -3,6 +3,7 @@ date = '2026-12-03T23:42:47+08:00'
 draft = false
 title = '理解dectltype'
 summary = 'Effective Modern C++ Item3'
+weight = 3
 +++
 
 # 条款三：理解 decltype
