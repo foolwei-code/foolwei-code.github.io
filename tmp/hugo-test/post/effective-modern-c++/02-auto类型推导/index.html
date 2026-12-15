@@ -23,7 +23,7 @@
     
     <meta
   name="description"
-  content="Effetive Modern C&#43;&#43; Item2"
+  content="Effective Modern C&#43;&#43; Item2"
 />
 <meta
   name="keywords"
@@ -40,7 +40,7 @@
 />
 <meta
   name="twitter:description"
-  content="Effetive Modern C&#43;&#43; Item2"
+  content="Effective Modern C&#43;&#43; Item2"
 />
 <meta name="twitter:site" content="https://foolwei-code.github.io/" />
 <meta name="twitter:creator" content="" />
@@ -60,7 +60,7 @@
 />
 <meta
   property="og:description"
-  content="Effetive Modern C&#43;&#43; Item2"
+  content="Effective Modern C&#43;&#43; Item2"
 />
 <meta property="og:url" content="https://foolwei-code.github.io/post/effective-modern-c&#43;&#43;/02-auto%E7%B1%BB%E5%9E%8B%E6%8E%A8%E5%AF%BC/" />
 <meta property="og:site_name" content="Auto类型推导" />
@@ -173,9 +173,9 @@
 
                   
                   <span class="file-info-divider"></span>
-                  Modified <relative-time datetime="Thu, 03 Dec 2026 20:40:45 &#43;0800"
+                  Modified <relative-time datetime="Mon, 14 Dec 2026 00:19:13 &#43;0800"
                     class="no-wrap">
-                    Thu, 03 Dec 2026 20:40:45 &#43;0800</relative-time>
+                    Mon, 14 Dec 2026 00:19:13 &#43;0800</relative-time>
                   
                 </div>
               </div>
@@ -205,7 +205,7 @@
                         </div>
                       </div>
                     </details-menu>
-                      1586 Words
+                      1771 Words
                     
 
                   </div>
@@ -238,7 +238,7 @@
 </li>
 </ul>
 <p>例如:</p>
-<div class="highlight"><pre tabindex="0" class="chroma"><code class="language-cpp" data-lang="cpp"><span class="line"><span class="cl"><span class="k">auto</span> <span class="n">x</span> <span class="o">=</span> <span class="mi">27</span>
+<div class="highlight"><pre tabindex="0" class="chroma"><code class="language-cpp" data-lang="cpp"><span class="line"><span class="cl"><span class="k">auto</span> <span class="n">x</span> <span class="o">=</span> <span class="mi">27</span><span class="p">;</span>
 </span></span></code></pre></div><p>等价于概念上的：</p>
 <div class="highlight"><pre tabindex="0" class="chroma"><code class="language-cpp" data-lang="cpp"><span class="line"><span class="cl"><span class="k">template</span><span class="o">&lt;</span><span class="k">typename</span> <span class="n">T</span><span class="o">&gt;</span>
 </span></span><span class="line"><span class="cl"><span class="kt">void</span> <span class="n">func_for_x</span><span class="p">(</span><span class="n">T</span> <span class="n">param</span><span class="p">);</span>
@@ -307,11 +307,15 @@
 <div class="highlight"><pre tabindex="0" class="chroma"><code class="language-cpp" data-lang="cpp"><span class="line"><span class="cl"><span class="k">auto</span> <span class="n">x1</span> <span class="o">=</span> <span class="mi">27</span><span class="p">;</span>      <span class="c1">// 类型：int，值：27
 </span></span></span><span class="line"><span class="cl"><span class="k">auto</span> <span class="nf">x2</span><span class="p">(</span><span class="mi">27</span><span class="p">);</span>       <span class="c1">// 同上
 </span></span></span><span class="line"><span class="cl"><span class="k">auto</span> <span class="n">x3</span> <span class="o">=</span> <span class="p">{</span> <span class="mi">27</span> <span class="p">};</span>  <span class="c1">// 类型：std::initializer_list&lt;int&gt;，值：{ 27 }
-</span></span></span><span class="line"><span class="cl"><span class="k">auto</span> <span class="n">x4</span><span class="p">{</span> <span class="mi">27</span> <span class="p">};</span>     <span class="c1">// 同上
+</span></span></span><span class="line"><span class="cl"><span class="k">auto</span> <span class="n">x4</span><span class="p">{</span> <span class="mi">27</span> <span class="p">};</span>     <span class="c1">// C++11/14：std::initializer_list&lt;int&gt;；C++17 起：int
 </span></span></span></code></pre></div><blockquote>
-<p><strong>关键差异</strong>：后两种使用花括号初始化的声明，<code>auto</code> 被推导为 <code>std::initializer_list&lt;int&gt;</code>，而非 <code>int</code>。</p>
+<p><strong>关键差异</strong>：带 <code>=</code> 的花括号初始化（<code>x3</code>）在<strong>所有标准版本</strong>下都推导为 <code>std::initializer_list&lt;int&gt;</code>；而不带 <code>=</code> 的 <code>x4</code> 在 C++11/14 下同样是 <code>initializer_list</code>，<strong>从 C++17 起改为推导出 <code>int</code></strong>（前提是花括号内只有一个元素，且该元素可精确表示）。</p>
 </blockquote>
-<h3 id="推导失败的例子">推导失败的例子</h3>
+<p>C++17 的这条改动容易让人误判，实测时务必确认所用标准：</p>
+<div class="highlight"><pre tabindex="0" class="chroma"><code class="language-cpp" data-lang="cpp"><span class="line"><span class="cl"><span class="k">auto</span> <span class="n">a</span><span class="p">{</span> <span class="mi">27</span> <span class="p">};</span>      <span class="c1">// C++17: int          C++11/14: std::initializer_list&lt;int&gt;
+</span></span></span><span class="line"><span class="cl"><span class="k">auto</span> <span class="n">b</span> <span class="o">=</span> <span class="p">{</span> <span class="mi">27</span> <span class="p">};</span>   <span class="c1">// 始终是 std::initializer_list&lt;int&gt;
+</span></span></span><span class="line"><span class="cl"><span class="k">auto</span> <span class="n">c</span><span class="p">{</span> <span class="mi">1</span><span class="p">,</span> <span class="mi">2</span> <span class="p">};</span>    <span class="c1">// 始终错误：多元素不能用不带 = 的花括号初始化 auto
+</span></span></span></code></pre></div><h3 id="推导失败的例子">推导失败的例子</h3>
 <div class="highlight"><pre tabindex="0" class="chroma"><code class="language-cpp" data-lang="cpp"><span class="line"><span class="cl"><span class="k">auto</span> <span class="n">x5</span> <span class="o">=</span> <span class="p">{</span> <span class="mi">1</span><span class="p">,</span> <span class="mi">2</span><span class="p">,</span> <span class="mf">3.0</span> <span class="p">};</span>  <span class="c1">// 错误！无法推导 std::initializer_list&lt;T&gt; 中的 T
 </span></span></span></code></pre></div><p>这里发生了<strong>两层推导</strong>：</p>
 <ol>

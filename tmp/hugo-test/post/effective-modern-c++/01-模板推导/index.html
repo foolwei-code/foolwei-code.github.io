@@ -173,9 +173,9 @@
 
                   
                   <span class="file-info-divider"></span>
-                  Modified <relative-time datetime="Thu, 03 Dec 2026 20:40:45 &#43;0800"
+                  Modified <relative-time datetime="Mon, 14 Dec 2026 00:19:02 &#43;0800"
                     class="no-wrap">
-                    Thu, 03 Dec 2026 20:40:45 &#43;0800</relative-time>
+                    Mon, 14 Dec 2026 00:19:02 &#43;0800</relative-time>
                   
                 </div>
               </div>
@@ -205,7 +205,7 @@
                         </div>
                       </div>
                     </details-menu>
-                      1368 Words
+                      1664 Words
                     
 
                   </div>
@@ -273,8 +273,9 @@
 </span></span><span class="line"><span class="cl"><span class="kt">int</span> <span class="n">x</span> <span class="o">=</span> <span class="mi">27</span><span class="p">;</span>
 </span></span><span class="line"><span class="cl"><span class="k">const</span> <span class="kt">int</span> <span class="o">*</span><span class="n">px</span> <span class="o">=</span> <span class="o">&amp;</span><span class="n">x</span><span class="p">;</span>
 </span></span><span class="line"><span class="cl"><span class="n">f</span><span class="p">(</span><span class="o">&amp;</span><span class="n">x</span><span class="p">);</span>  <span class="c1">// T = int,       param = int*
-</span></span></span><span class="line"><span class="cl"><span class="n">f</span><span class="p">(</span><span class="n">px</span><span class="p">);</span>  <span class="c1">// T = const int, param = const int
-</span></span></span></code></pre></div><hr>
+</span></span></span><span class="line"><span class="cl"><span class="n">f</span><span class="p">(</span><span class="n">px</span><span class="p">);</span>  <span class="c1">// T = const int, param = const int*
+</span></span></span></code></pre></div><p>这里 <code>const</code> 修饰的是<strong>被指物</strong>而非指针本身（<code>px</code> 是「指向 const int 的指针」，指针自身可变），所以 <code>const</code> 会被保留进 <code>T</code>，得到 <code>T = const int</code>。如果指针自身也是 const（<code>const int* const</code>），那一层 const 属于顶层修饰，与传值语义一样会被丢掉。</p>
+<hr>
 <h2 id="情景二paramtype-是通用引用">情景二：<code>ParamType</code> 是通用引用</h2>
 <p>通用引用的声明形式为 <code>T&amp;&amp;</code>，其推导规则与普通引用不同：</p>
 <ul>
@@ -363,6 +364,54 @@
 </span></span><span class="line"><span class="cl"><span class="n">f1</span><span class="p">(</span><span class="n">someFunc</span><span class="p">);</span>  <span class="c1">// param = void(*)(int, double)  函数指针
 </span></span></span><span class="line"><span class="cl"><span class="n">f2</span><span class="p">(</span><span class="n">someFunc</span><span class="p">);</span>  <span class="c1">// param = void(&amp;)(int, double)  函数引用
 </span></span></span></code></pre></div><hr>
+<h2 id="一页速查">一页速查</h2>
+<p>把上面的规则压成一张表，调试时对照着看即可（下表默认实参分别是 <code>int x</code> 与 <code>const int cx</code>）：</p>
+<table>
+  <thead>
+      <tr>
+          <th><code>ParamType</code> 形式</th>
+          <th><code>f(x)</code></th>
+          <th><code>f(cx)</code></th>
+          <th>关键规则</th>
+      </tr>
+  </thead>
+  <tbody>
+      <tr>
+          <td><code>T&amp;</code></td>
+          <td><code>T = int</code></td>
+          <td><code>T = const int</code></td>
+          <td>实参的 <code>const</code> 会进 <code>T</code></td>
+      </tr>
+      <tr>
+          <td><code>const T&amp;</code></td>
+          <td><code>T = int</code></td>
+          <td><code>T = int</code></td>
+          <td><code>const</code> 已在形参上，不再进 <code>T</code></td>
+      </tr>
+      <tr>
+          <td><code>T*</code></td>
+          <td>—</td>
+          <td><code>T = const int</code></td>
+          <td><code>const</code> 作用于被指物，同样进 <code>T</code></td>
+      </tr>
+      <tr>
+          <td><code>T&amp;&amp;</code></td>
+          <td><code>T = int&amp;</code></td>
+          <td><code>T = const int&amp;</code></td>
+          <td>左值实参使 <code>T</code> 成为引用</td>
+      </tr>
+      <tr>
+          <td><code>T</code>（传值）</td>
+          <td><code>T = int</code></td>
+          <td><code>T = int</code></td>
+          <td>剥掉引用，再剥掉顶层 cv</td>
+      </tr>
+  </tbody>
+</table>
+<blockquote>
+<p>口诀：<strong>引用先剥，通用引用看左右，传值剥 cv，数组与函数退化成指针（除非用来初始化引用）</strong>。</p>
+</blockquote>
+<hr>
 <h2 id="总结">总结</h2>
 <blockquote>
 <p><strong>请记住：</strong></p>

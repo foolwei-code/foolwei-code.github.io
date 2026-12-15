@@ -179,7 +179,7 @@
                 </path>
               </svg>
               Posts
-              <span class="Counter">8</span>
+              <span class="Counter">21</span>
             </a>
           </nav>
           <div class="profile-color-modes js-promo-color-modes-banner-profile isInitialToggle">
@@ -446,7 +446,7 @@
         </path>
       </svg>
       Posts
-      <span class="Counter ">8</span>
+      <span class="Counter ">21</span>
     </a>
   </nav>
 </div>
@@ -477,25 +477,9 @@
 <h2 id="1网络编程">1.网络编程</h2>
 <h3 id="1简单tcp-server的实现">1.简单TCP Server的实现</h3>
 <h3 id="2io多路复用">2.IO多路复用</h3>
-<h4 id="1select的原理与应用">1.select的原理与应用</h4>
-<h4 id="2poll的原理与应用">2.poll的原理与应用</h4>
-<h4 id="3epoll的原理和应用">3.epoll的原理和应用</h4>
-<h4 id="4et与lt的区别和实现">4.ET与LT的区别和实现</h4>
 <h3 id="3reactor架构的原理和实现">3.Reactor架构的原理和实现</h3>
-<h4 id="1reactor架构针对于业务的优点">1.Reactor架构针对于业务的优点</h4>
-<h4 id="2epoll封装sendrecvaccept对应的回调函数">2.epoll封装send,recv,accept对应的回调函数</h4>
-<h4 id="3reactor架构的几种类型">3.Reactor架构的几种类型</h4>
-<h5 id="1单线程单reactor">1.单线程单Reactor</h5>
-<h5 id="2多线程单reactor">2.多线程单Reactor</h5>
-<h5 id="3多线程多reactor">3.多线程多Reactor</h5>
-<h3 id="http服务器的实现">HTTP服务器的实现</h3>
-<h4 id="1使用reactor对http协议进行封装">1.使用Reactor对HTTP协议进行封装</h4>
-<h4 id="2http协议的格式">2.HTTP协议的格式</h4>
-<h4 id="3有限状态机fsm解析http">3.有限状态机fsm解析HTTP</h4>
-<h4 id="4其他协议的扩展">4.其他协议的扩展</h4>
-<h5 id="1websocket协议">1.WebSocket协议</h5>
-<h5 id="2ftp协议">2.FTP协议</h5>
-<h2 id="2网络原理">2.网络原理</h2>
+<h3 id="4http服务器的实现">4.HTTP服务器的实现</h3>
+<h3 id="5其他网络协议扩展">5.其他网络协议扩展</h3>
 
     </article>
   </div>
@@ -511,6 +495,266 @@
         
       
       <ul>
+        
+        <li class="col-12 d-flex width-full py-4 border-bottom color-border-secondary public source">
+          <div class="col-12 d-inline-block">
+            <div class="d-inline-block mb-1">
+              <h3 class="wb-break-all">
+                <a href="https://foolwei-code.github.io/post/computer-networking/simple-tcp-server/">TCP Server 的最小实现：socket、bind、listen、accept</a>
+              </h3>
+            </div>
+
+            <div>
+              <div class="col-12 d-inline-block text-gray mb-2 pr-4">
+                用四个系统调用搭起一个能跑的服务端，讲清地址结构体、端口复用、字节流与阻塞的每一个细节
+              </div>
+            </div>
+
+            <div class="f6 text-gray mt-2">
+              
+
+              Created
+              <relative-time datetime=" Sun, 13 Dec 2026 14:54:45 &#43;0800" class="no-wrap"
+                title=" Sun, 13 Dec 2026 14:54:45 &#43;0800">
+                Sun, 13 Dec 2026 14:54:45 &#43;0800
+              </relative-time>
+            </div>
+          </div>
+        </li>
+        
+        <li class="col-12 d-flex width-full py-4 border-bottom color-border-secondary public source">
+          <div class="col-12 d-inline-block">
+            <div class="d-inline-block mb-1">
+              <h3 class="wb-break-all">
+                <a href="https://foolwei-code.github.io/post/computer-networking/io-multiplex/">IO 多路复用：select、poll 与 epoll</a>
+              </h3>
+            </div>
+
+            <div>
+              <div class="col-12 d-inline-block text-gray mb-2 pr-4">
+                从 select 的位图、poll 的数组到 epoll 的红黑树，讲清三种 IO 多路复用机制的原理、代码与取舍
+              </div>
+            </div>
+
+            <div class="f6 text-gray mt-2">
+              
+
+              Created
+              <relative-time datetime=" Sun, 13 Dec 2026 15:15:22 &#43;0800" class="no-wrap"
+                title=" Sun, 13 Dec 2026 15:15:22 &#43;0800">
+                Sun, 13 Dec 2026 15:15:22 &#43;0800
+              </relative-time>
+            </div>
+          </div>
+        </li>
+        
+        <li class="col-12 d-flex width-full py-4 border-bottom color-border-secondary public source">
+          <div class="col-12 d-inline-block">
+            <div class="d-inline-block mb-1">
+              <h3 class="wb-break-all">
+                <a href="https://foolwei-code.github.io/post/computer-networking/lt-and-et/">epoll 的 LT 与 ET：水平触发和边缘触发</a>
+              </h3>
+            </div>
+
+            <div>
+              <div class="col-12 d-inline-block text-gray mb-2 pr-4">
+                同一份数据、同一个 epoll_wait，为什么 LT 反复通知而 ET 只通知一次？从内核的就绪链表讲清两种触发语义，再用 strace 实测 ET 的两条铁律：fd 非阻塞、一次通知循环读到 EAGAIN
+              </div>
+            </div>
+
+            <div class="f6 text-gray mt-2">
+              
+
+              Created
+              <relative-time datetime=" Tue, 15 Dec 2026 19:27:17 &#43;0800" class="no-wrap"
+                title=" Tue, 15 Dec 2026 19:27:17 &#43;0800">
+                Tue, 15 Dec 2026 19:27:17 &#43;0800
+              </relative-time>
+            </div>
+          </div>
+        </li>
+        
+        <li class="col-12 d-flex width-full py-4 border-bottom color-border-secondary public source">
+          <div class="col-12 d-inline-block">
+            <div class="d-inline-block mb-1">
+              <h3 class="wb-break-all">
+                <a href="https://foolwei-code.github.io/post/computer-networking/reactor-model/">Reactor 模式（一）：事件循环与单线程单 Reactor</a>
+              </h3>
+            </div>
+
+            <div>
+              <div class="col-12 d-inline-block text-gray mb-2 pr-4">
+                epoll 解决了「谁就绪」，Reactor 解决「就绪之后怎么办」。把 fd、读写缓冲区和三个回调打包成 connection_t，用一个 while(1) 循环接住 epoll_wait 的每个事件，就得到了单线程单 Reactor 服务器；沿着「一个连接从接入到关闭」的完整路径，看清回调分发的套路和单线程模型的边界
+              </div>
+            </div>
+
+            <div class="f6 text-gray mt-2">
+              
+
+              Created
+              <relative-time datetime=" Tue, 15 Dec 2026 20:28:00 &#43;0800" class="no-wrap"
+                title=" Tue, 15 Dec 2026 20:28:00 &#43;0800">
+                Tue, 15 Dec 2026 20:28:00 &#43;0800
+              </relative-time>
+            </div>
+          </div>
+        </li>
+        
+        <li class="col-12 d-flex width-full py-4 border-bottom color-border-secondary public source">
+          <div class="col-12 d-inline-block">
+            <div class="d-inline-block mb-1">
+              <h3 class="wb-break-all">
+                <a href="https://foolwei-code.github.io/post/computer-networking/reactor-multithread/">Reactor 模式（二）：单 Reactor 多线程与主从 Reactor</a>
+              </h3>
+            </div>
+
+            <div>
+              <div class="col-12 d-inline-block text-gray mb-2 pr-4">
+                单线程 Reactor 只有一个核，一个慢操作就卡住所有连接。把「读数据」和「处理数据」拆到不同线程，就有了单 Reactor 多线程；把 accept 和读写也拆开、每个线程各自持有 epoll，就有了主从 Reactor。中间绕不开的零件是 eventfd：epoll_wait 等不了内存队列，得有人按门铃
+              </div>
+            </div>
+
+            <div class="f6 text-gray mt-2">
+              
+
+              Created
+              <relative-time datetime=" Tue, 15 Dec 2026 20:29:00 &#43;0800" class="no-wrap"
+                title=" Tue, 15 Dec 2026 20:29:00 &#43;0800">
+                Tue, 15 Dec 2026 20:29:00 &#43;0800
+              </relative-time>
+            </div>
+          </div>
+        </li>
+        
+        <li class="col-12 d-flex width-full py-4 border-bottom color-border-secondary public source">
+          <div class="col-12 d-inline-block">
+            <div class="d-inline-block mb-1">
+              <h3 class="wb-break-all">
+                <a href="https://foolwei-code.github.io/post/computer-networking/reactor-muduo-refactor/">Reactor 模式（三）：muduo 风格重构与三种模型对比</a>
+              </h3>
+            </div>
+
+            <div>
+              <div class="col-12 d-inline-block text-gray mb-2 pr-4">
+                Reactor2 能跑，但 worker 和队列靠全局数组下标对齐，状态散在各处。Reactor3 把 epoll_fd、eventfd、线程 id、锁和 pending 队列全部收进一个 sub_reactor_t，并让主线程只做「入队 + 按门铃」。再用对比表收束三种 Reactor 模型，把三份代码修过的问题整理成一份踩坑清单
+              </div>
+            </div>
+
+            <div class="f6 text-gray mt-2">
+              
+
+              Created
+              <relative-time datetime=" Tue, 15 Dec 2026 20:30:00 &#43;0800" class="no-wrap"
+                title=" Tue, 15 Dec 2026 20:30:00 &#43;0800">
+                Tue, 15 Dec 2026 20:30:00 &#43;0800
+              </relative-time>
+            </div>
+          </div>
+        </li>
+        
+        <li class="col-12 d-flex width-full py-4 border-bottom color-border-secondary public source">
+          <div class="col-12 d-inline-block">
+            <div class="d-inline-block mb-1">
+              <h3 class="wb-break-all">
+                <a href="https://foolwei-code.github.io/post/computer-networking/http-protocol/">HTTP 协议：报文格式、长连接与流水线</a>
+              </h3>
+            </div>
+
+            <div>
+              <div class="col-12 d-inline-block text-gray mb-2 pr-4">
+                HTTP 是一个纯文本的请求-响应协议：请求行、头部、空行、正文，四段结构固定但长度不固定。看懂 CRLF 和 Content-Length 这两个「边界标记」，就明白为什么 HTTP 服务器必须用状态机解析；再看懂短连接、长连接和流水线，就明白为什么一个连接要维护读缓冲区、重置解析状态、还要做空闲超时
+              </div>
+            </div>
+
+            <div class="f6 text-gray mt-2">
+              
+
+              Created
+              <relative-time datetime=" Tue, 15 Dec 2026 21:15:00 &#43;0800" class="no-wrap"
+                title=" Tue, 15 Dec 2026 21:15:00 &#43;0800">
+                Tue, 15 Dec 2026 21:15:00 &#43;0800
+              </relative-time>
+            </div>
+          </div>
+        </li>
+        
+        <li class="col-12 d-flex width-full py-4 border-bottom color-border-secondary public source">
+          <div class="col-12 d-inline-block">
+            <div class="d-inline-block mb-1">
+              <h3 class="wb-break-all">
+                <a href="https://foolwei-code.github.io/post/computer-networking/http-server-reactor/">HTTP 服务器（二）：在 Reactor 上封装 http_conn_t</a>
+              </h3>
+            </div>
+
+            <div>
+              <div class="col-12 d-inline-block text-gray mb-2 pr-4">
+                Reactor 只管「谁就绪」，HTTP 的复杂度全在连接对象里。把 connection_t 升级成 http_conn_t，塞进读写缓冲区、解析游标、状态机、mmap 的文件和空闲超时；一个 GET 请求从 EPOLLIN 到 EPOLLOUT 再回到 EPOLLIN，六步走完。同时把参考游双书写的原始代码里 7 个真实存在的问题逐条修掉——它实测连一个正常的 GET / 都返回 400
+              </div>
+            </div>
+
+            <div class="f6 text-gray mt-2">
+              
+
+              Created
+              <relative-time datetime=" Tue, 15 Dec 2026 21:16:00 &#43;0800" class="no-wrap"
+                title=" Tue, 15 Dec 2026 21:16:00 &#43;0800">
+                Tue, 15 Dec 2026 21:16:00 &#43;0800
+              </relative-time>
+            </div>
+          </div>
+        </li>
+        
+        <li class="col-12 d-flex width-full py-4 border-bottom color-border-secondary public source">
+          <div class="col-12 d-inline-block">
+            <div class="d-inline-block mb-1">
+              <h3 class="wb-break-all">
+                <a href="https://foolwei-code.github.io/post/computer-networking/http-fsm-parser/">HTTP 服务器（三）：状态机解析与缓冲区的三个游标</a>
+              </h3>
+            </div>
+
+            <div>
+              <div class="col-12 d-inline-block text-gray mb-2 pr-4">
+                TCP 是字节流，一次 recv 可能只有半个请求，也可能粘着两个请求。HTTP 解析因此必须是一个「在缓冲区上逐步推进」的状态机：parse_line 负责切出一行，process_read 按 check_state 分发，read_idx / checked_idx / start_line 三个游标记录读到哪、解析到哪、当前行从哪开始。解析成功时记下的 request_len，是长连接和流水线能正确工作的关键
+              </div>
+            </div>
+
+            <div class="f6 text-gray mt-2">
+              
+
+              Created
+              <relative-time datetime=" Tue, 15 Dec 2026 21:17:00 &#43;0800" class="no-wrap"
+                title=" Tue, 15 Dec 2026 21:17:00 &#43;0800">
+                Tue, 15 Dec 2026 21:17:00 &#43;0800
+              </relative-time>
+            </div>
+          </div>
+        </li>
+        
+        <li class="col-12 d-flex width-full py-4 border-bottom color-border-secondary public source">
+          <div class="col-12 d-inline-block">
+            <div class="d-inline-block mb-1">
+              <h3 class="wb-break-all">
+                <a href="https://foolwei-code.github.io/post/computer-networking/http-protocol-extensions/">HTTP 服务器（四）：同一套 Reactor 上的 WebSocket 与 FTP</a>
+              </h3>
+            </div>
+
+            <div>
+              <div class="col-12 d-inline-block text-gray mb-2 pr-4">
+                换协议要不要重写 Reactor？不用。WebSocket 和 FTP 都可以跑在同一个「单线程 + epoll + 非阻塞 fd + 连接对象 + 回调」骨架上：WebSocket 用一次 HTTP 升级请求把连接切换成帧协议，FTP 用一条控制连接发命令、另一条 PASV 数据连接传内容。真正变的只有两件事——字节怎么解析、响应怎么生成
+              </div>
+            </div>
+
+            <div class="f6 text-gray mt-2">
+              
+
+              Created
+              <relative-time datetime=" Tue, 15 Dec 2026 21:18:00 &#43;0800" class="no-wrap"
+                title=" Tue, 15 Dec 2026 21:18:00 &#43;0800">
+                Tue, 15 Dec 2026 21:18:00 &#43;0800
+              </relative-time>
+            </div>
+          </div>
+        </li>
         
       </ul>
       <div class="paginate-container">

@@ -173,9 +173,9 @@
 
                   
                   <span class="file-info-divider"></span>
-                  Modified <relative-time datetime="Wed, 09 Dec 2026 22:25:06 &#43;0800"
+                  Modified <relative-time datetime="Mon, 14 Dec 2026 00:19:49 &#43;0800"
                     class="no-wrap">
-                    Wed, 09 Dec 2026 22:25:06 &#43;0800</relative-time>
+                    Mon, 14 Dec 2026 00:19:49 &#43;0800</relative-time>
                   
                 </div>
               </div>
@@ -205,7 +205,7 @@
                         </div>
                       </div>
                     </details-menu>
-                      961 Words
+                      1164 Words
                     
 
                   </div>
@@ -271,7 +271,13 @@
 </span></span></span><span class="line"><span class="cl">
 </span></span><span class="line"><span class="cl"><span class="n">Widget</span> <span class="nf">w4</span><span class="p">({});</span>  <span class="c1">// 想调空 initializer_list 构造，需把 {} 作为实参传入
 </span></span></span><span class="line"><span class="cl"><span class="n">Widget</span> <span class="n">w5</span><span class="p">{{}};</span>  <span class="c1">// 同上
-</span></span></span></code></pre></div><h2 id="实践建议">实践建议</h2>
+</span></span></span></code></pre></div><h2 id="c17-之后auto--单元素花括号">C++17 之后：auto + 单元素花括号</h2>
+<p>Item 2 提到「<code>auto</code> 遇到花括号会推导成 <code>initializer_list</code>」，这条在 C++17 被部分修正：</p>
+<div class="highlight"><pre tabindex="0" class="chroma"><code class="language-cpp" data-lang="cpp"><span class="line"><span class="cl"><span class="k">auto</span> <span class="n">x</span><span class="p">{</span> <span class="mi">27</span> <span class="p">};</span>      <span class="c1">// C++17: int（C++11/14 是 std::initializer_list&lt;int&gt;）
+</span></span></span><span class="line"><span class="cl"><span class="k">auto</span> <span class="n">y</span> <span class="o">=</span> <span class="p">{</span> <span class="mi">27</span> <span class="p">};</span>   <span class="c1">// 仍然是 std::initializer_list&lt;int&gt;
+</span></span></span><span class="line"><span class="cl"><span class="k">auto</span> <span class="n">z</span><span class="p">{</span> <span class="mi">1</span><span class="p">,</span> <span class="mi">2</span> <span class="p">};</span>    <span class="c1">// 仍然错误：多元素不能用不带 = 的花括号
+</span></span></span></code></pre></div><p>注意这<strong>只影响 <code>auto</code> 推导</strong>，不影响类类型的重载决议：<code>Widget w{10, true}</code> 依然优先选 <code>initializer_list</code> 构造函数，上面「陷阱」一节的结论不变。</p>
+<h2 id="实践建议">实践建议</h2>
 <table>
   <thead>
       <tr>

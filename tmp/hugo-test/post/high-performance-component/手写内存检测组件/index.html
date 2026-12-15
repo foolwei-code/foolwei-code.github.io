@@ -1,0 +1,984 @@
+<!DOCTYPE html>
+<html lang="zh-cn">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width">
+    <script type="application/javascript" src='https://foolwei-code.github.io/js/theme-mode.js'></script>
+    <link rel="stylesheet" href='https://foolwei-code.github.io/css/frameworks.min.css' />
+    <link rel="stylesheet" href='https://foolwei-code.github.io/css/github.min.css' />
+    <link rel="stylesheet" href='https://foolwei-code.github.io/css/github-style.css' />
+    <link rel="stylesheet" href='https://foolwei-code.github.io/css/light.css' />
+    <link rel="stylesheet" href='https://foolwei-code.github.io/css/dark.css' />
+    <link rel="stylesheet" href='https://foolwei-code.github.io/css/syntax.css' />
+    <title>手写内存检测组件 - Konger&#39;s blog</title>
+    
+    <link rel="icon" type="image/x-icon" href='https://foolwei-code.github.io/images/favicon.ico'>
+    
+    <meta name="theme-color" content="#1e2327">
+
+    <link rel="stylesheet" href="https://foolwei-code.github.io/css/custom.css">
+    <script type="text/javascript" src="https://foolwei-code.github.io/js/custom.js"></script>
+    
+
+    
+    <meta
+  name="description"
+  content="从宏替换到 dlsym hook，手写一个内存泄漏检测组件：分配建文件、释放删文件、泄漏看目录，再用 __builtin_return_address &#43; addr2line 把地址还原成行号"
+/>
+<meta
+  name="keywords"
+  content='blog, google analytics'
+/>
+<meta name="robots" content="noodp" />
+<link rel="canonical" href="https://foolwei-code.github.io/post/high-performance-component/%E6%89%8B%E5%86%99%E5%86%85%E5%AD%98%E6%A3%80%E6%B5%8B%E7%BB%84%E4%BB%B6/" />
+
+
+<meta name="twitter:card" content="summary" />
+<meta
+  name="twitter:title"
+  content="手写内存检测组件 - Konger&#39;s blog"
+/>
+<meta
+  name="twitter:description"
+  content="从宏替换到 dlsym hook，手写一个内存泄漏检测组件：分配建文件、释放删文件、泄漏看目录，再用 __builtin_return_address &#43; addr2line 把地址还原成行号"
+/>
+<meta name="twitter:site" content="https://foolwei-code.github.io/" />
+<meta name="twitter:creator" content="" />
+<meta
+  name="twitter:image"
+  content="https://foolwei-code.github.io/"
+/>
+
+
+<meta
+  property="og:type"
+  content="article"
+/>
+<meta
+  property="og:title"
+  content="手写内存检测组件 - Konger&#39;s blog"
+/>
+<meta
+  property="og:description"
+  content="从宏替换到 dlsym hook，手写一个内存泄漏检测组件：分配建文件、释放删文件、泄漏看目录，再用 __builtin_return_address &#43; addr2line 把地址还原成行号"
+/>
+<meta property="og:url" content="https://foolwei-code.github.io/post/high-performance-component/%E6%89%8B%E5%86%99%E5%86%85%E5%AD%98%E6%A3%80%E6%B5%8B%E7%BB%84%E4%BB%B6/" />
+<meta property="og:site_name" content="手写内存检测组件" />
+<meta
+  property="og:image"
+  content="https://foolwei-code.github.io/"
+/>
+<meta property="og:image:width" content="2048" />
+<meta property="og:image:height" content="1024" />
+
+<meta property="article:published_time" content="2026-12-15 10:47:50 &#43;0800 CST" />
+
+
+
+
+
+
+
+
+</head>
+
+
+<body>
+  <div style="position: relative">
+  <header class="Header js-details-container Details px-3 px-md-4 px-lg-5 flex-wrap flex-md-nowrap open Details--on">
+    <div class="Header-item mobile-none" style="margin-top: -4px; margin-bottom: -4px;">
+      <a class="Header-link" href="https://foolwei-code.github.io/">
+        <img class="octicon" height="32" width="32" src="/images/page.png">
+      </a>
+    </div>
+    <div class="Header-item d-md-none">
+      <button class="Header-link btn-link js-details-target" type="button"
+        onclick="document.querySelector('#header-search').style.display = document.querySelector('#header-search').style.display == 'none'? 'block': 'none'">
+        <svg height="24" class="octicon octicon-three-bars" viewBox="0 0 16 16" version="1.1" width="24">
+          <path fill-rule="evenodd" d="M1 2.75A.75.75 0 011.75 2h12.5a.75.75 0 110 1.5H1.75A.75.75 0 011 2.75zm0 5A.75.75 0 011.75 7h12.5a.75.75 0 110 1.5H1.75A.75.75 0 011 7.75zM1.75 12a.75.75 0 100 1.5h12.5a.75.75 0 100-1.5H1.75z">
+          </path>
+        </svg>
+      </button>
+    </div>
+    <div style="display: none;" id="header-search"
+      class="Header-item Header-item--full flex-column flex-md-row width-full flex-order-2 flex-md-order-none mr-0 mr-md-3 mt-3 mt-md-0 Details-content--hidden-not-important d-md-flex">
+      <div
+        class="Header-search header-search flex-auto js-site-search position-relative flex-self-stretch flex-md-self-auto mb-3 mb-md-0 mr-0 mr-md-3 scoped-search site-scoped-search js-jump-to">
+        <div class="position-relative">
+          
+          <form target="_blank" id="search-form" action="" accept-charset="UTF-8" method="get"
+            autocomplete="off">
+            <label
+              class="Header-search-label form-control input-sm header-search-wrapper p-0 js-chromeless-input-container header-search-wrapper-jump-to position-relative d-flex flex-justify-between flex-items-center">
+              <input type="text"
+                class="Header-search-input form-control input-sm header-search-input jump-to-field js-jump-to-field js-site-search-focus js-site-search-field is-clearable"
+                name="q" value="" placeholder="Search" autocomplete="off">
+            </label>
+          </form>
+          
+        </div>
+      </div>
+    </div>
+
+    <div class="Header-item Header-item--full flex-justify-center d-md-none position-relative">
+      <a class="Header-link " href="https://foolwei-code.github.io/">
+        <img class="octicon octicon-mark-github v-align-middle" height="32" width="32" src="/images/page.png">
+      </a>
+    </div>
+    <div class="Header-item" style="margin-right: 0;">
+      <a href="javascript:void(0)" class="Header-link no-select" onclick="switchTheme()">
+        <svg style="fill: var(--color-profile-color-modes-toggle-moon);" class="no-select" viewBox="0 0 16 16"
+          version="1.1" width="16" height="16">
+          <path fill-rule="evenodd" clip-rule="evenodd"
+            d="M4.52208 7.71754C7.5782 7.71754 10.0557 5.24006 10.0557 2.18394C10.0557 1.93498 10.0392 1.68986 10.0074 1.44961C9.95801 1.07727 10.3495 0.771159 10.6474 0.99992C12.1153 2.12716 13.0615 3.89999 13.0615 5.89383C13.0615 9.29958 10.3006 12.0605 6.89485 12.0605C3.95334 12.0605 1.49286 10.001 0.876728 7.24527C0.794841 6.87902 1.23668 6.65289 1.55321 6.85451C2.41106 7.40095 3.4296 7.71754 4.52208 7.71754Z">
+          </path>
+        </svg>
+      </a>
+    </div>
+  </header>
+</div>
+
+  <div id="search-result" class="container-lg px-3 new-discussion-timeline" style="display: none;">
+</div>
+
+  
+<div class="application-main">
+  <div>
+  <main>
+    <div class="gisthead pagehead bg-gray-light pb-0 pt-3 mb-4">
+      <div class="px-0">
+        <div class="mb-3 d-flex px-3 px-md-3 px-lg-5">
+          <div class="flex-auto min-width-0 width-fit mr-3">
+            <div class="d-flex">
+              <div class="d-none d-md-block">
+                <a class="avatar mr-2 flex-shrink-0" href="https://foolwei-code.github.io/">
+                  <img class=" avatar-user"
+                    src="/images/avatar.png"
+                    width="32" height="32"></a>
+              </div>
+              <div class="d-flex flex-column">
+                <h1 class="break-word f3 text-normal mb-md-0 mb-1">
+                  <span class="author">
+                    <a href="https://foolwei-code.github.io/">Konger</a>
+                  </span>
+                  <span class="path-divider">/</span>
+                  <strong class="css-truncate css-truncate-target mr-1" style="max-width: 410px">
+                    <a href="https://foolwei-code.github.io/post/high-performance-component/%E6%89%8B%E5%86%99%E5%86%85%E5%AD%98%E6%A3%80%E6%B5%8B%E7%BB%84%E4%BB%B6/">手写内存检测组件</a>
+                  </strong>
+                </h1>
+                <div class="note m-0">
+                  Created <relative-time datetime="Tue, 15 Dec 2026 10:47:50 &#43;0800"
+                    class="no-wrap">
+                    Tue, 15 Dec 2026 10:47:50 &#43;0800</relative-time>
+
+                  
+                  <span class="file-info-divider"></span>
+                  Modified <relative-time datetime="Tue, 15 Dec 2026 11:08:40 &#43;0800"
+                    class="no-wrap">
+                    Tue, 15 Dec 2026 11:08:40 &#43;0800</relative-time>
+                  
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <div class="container-lg px-3 new-discussion-timeline">
+      <div class="repository-content gist-content">
+        <div>
+          <div class="js-gist-file-update-container js-task-list-container file-box">
+            <div id="file-pytest" class="file my-2">
+              <div id="post-header" class="file-header d-flex flex-md-items-center flex-items-start sticky-header" style="z-index: 2">
+                <div class="file-info d-flex flex-md-items-center flex-items-start flex-order-1 flex-auto">
+                  <div class="text-mono f6 flex-auto pr-3 flex-order-2 flex-md-order-1 mt-2 mt-md-0">
+                    
+                    <summary id="toc-toggle" onclick="clickToc()" class="btn btn-octicon m-0 mr-2 p-2">
+                      <svg aria-hidden="true" viewBox="0 0 16 16" height="16" width="16" class="octicon octicon-list-unordered">
+                        <path fill-rule="evenodd" d="M2 4a1 1 0 100-2 1 1 0 000 2zm3.75-1.5a.75.75 0 000 1.5h8.5a.75.75 0 000-1.5h-8.5zm0 5a.75.75 0 000 1.5h8.5a.75.75 0 000-1.5h-8.5zm0 5a.75.75 0 000 1.5h8.5a.75.75 0 000-1.5h-8.5zM3 8a1 1 0 11-2 0 1 1 0 012 0zm-1 6a1 1 0 100-2 1 1 0 000 2z"></path>
+                      </svg>
+                    </summary>
+                    <details-menu class="SelectMenu" id="toc-details" style="display: none;">
+                      <div class="SelectMenu-modal rounded-3 mt-1" style="max-height: 340px;">
+                        <div class="SelectMenu-list SelectMenu-list--borderless p-2" style="overscroll-behavior: contain;" id="toc-list">
+                        </div>
+                      </div>
+                    </details-menu>
+                      8157 Words
+                    
+
+                  </div>
+                  <div class="file-actions flex-order-2 pt-0">
+                    
+                  </div>
+                </div>
+              </div>
+
+
+              <div class="Box-body px-5 pb-5" style="z-index: 1">
+                <article class="markdown-body entry-content container-lg"><h2 id="引子进程还活着内存却只涨不跌">引子：进程还活着，内存却只涨不跌</h2>
+<p>线上最难受的一类问题：服务跑了三天，<code>htop</code> 里的 <code>VIRT</code> 从 800M 涨到 3G，CPU 不高、日志正常、接口也没慢，但你心里清楚——<strong>这玩意儿迟早要 OOM</strong>。</p>
+<p>重启能续命，但治不了根。你去翻代码，三千个 <code>malloc</code>，到底哪一行忘了 <code>free</code>？</p>
+<p>内存泄漏检测要回答的就是这一个问题。这篇从零写一个组件，把「看不见的泄漏」变成「看得见的东西」：</p>
+<img title="" src="https://cdn.jsdelivr.net/gh/foolwei-code/pictureBed@main/images/20261215105717094.png" alt="" width="378" data-align="center" />
+<p>一句话概括思路：<strong>分配时在磁盘上留个记号，释放时把记号擦掉，最后还留着的记号就是泄漏点。</strong></p>
+<hr>
+<h2 id="一先造一次泄漏">一、先造一次泄漏</h2>
+<h3 id="11-什么叫内存泄漏">1.1 什么叫内存泄漏</h3>
+<p>严格说，内存泄漏是：<strong>一块已经分配出去、但再也没有人能释放的堆内存</strong>。它通常有两种长相：</p>
+<ul>
+<li><strong>忘了释放</strong>：<code>p = malloc(10);</code> 之后再也没出现 <code>free(p)</code>；</li>
+<li><strong>指针丢了</strong>：<code>p = malloc(10); p = NULL;</code> —— 地址没了，那块内存就永远找不回来了。</li>
+</ul>
+<p>课本上的定义是&quot;调用了 <code>malloc</code> 但没有调用 <code>free</code>&quot;，这只描述了第一种。但检测组件的判定标准确实就是这一条：<strong>分配与释放没有配对</strong>。</p>
+<h3 id="12-三行代码就漏了">1.2 三行代码就漏了</h3>
+<div class="highlight"><pre tabindex="0" class="chroma"><code class="language-c" data-lang="c"><span class="line"><span class="cl"><span class="kt">int</span> <span class="nf">main</span><span class="p">(</span><span class="kt">void</span><span class="p">)</span> <span class="p">{</span>
+</span></span><span class="line"><span class="cl">    <span class="kt">char</span> <span class="o">*</span><span class="n">p1</span> <span class="o">=</span> <span class="nf">malloc</span><span class="p">(</span><span class="mi">5</span><span class="p">);</span>
+</span></span><span class="line"><span class="cl">    <span class="kt">char</span> <span class="o">*</span><span class="n">p2</span> <span class="o">=</span> <span class="nf">malloc</span><span class="p">(</span><span class="mi">10</span><span class="p">);</span>
+</span></span><span class="line"><span class="cl">    <span class="kt">char</span> <span class="o">*</span><span class="n">p3</span> <span class="o">=</span> <span class="nf">malloc</span><span class="p">(</span><span class="mi">15</span><span class="p">);</span>
+</span></span><span class="line"><span class="cl">
+</span></span><span class="line"><span class="cl">    <span class="nf">free</span><span class="p">(</span><span class="n">p1</span><span class="p">);</span>
+</span></span><span class="line"><span class="cl">    <span class="nf">free</span><span class="p">(</span><span class="n">p3</span><span class="p">);</span>
+</span></span><span class="line"><span class="cl">    <span class="cm">/* p2 忘了释放 */</span>
+</span></span><span class="line"><span class="cl">    <span class="k">return</span> <span class="mi">0</span><span class="p">;</span>
+</span></span><span class="line"><span class="cl"><span class="p">}</span>
+</span></span></code></pre></div><p>跑完程序什么都不报，退出码 0。这 10 个字节会跟着进程一起消失，看起来&quot;没什么损失&quot;——但线上是循环里跑百万次的，一次 10 字节，一天就是几百兆。</p>
+<h3 id="13-为什么-htop-靠不住">1.3 为什么 htop 靠不住</h3>
+<table>
+  <thead>
+      <tr>
+          <th>手段</th>
+          <th>能看到什么</th>
+          <th>看不到什么</th>
+      </tr>
+  </thead>
+  <tbody>
+      <tr>
+          <td><code>htop</code> / <code>top</code> 看 VIRT</td>
+          <td>内存总量在涨</td>
+          <td>涨的那块是谁申请的、哪一行申请的</td>
+      </tr>
+      <tr>
+          <td><code>free</code> 看 RSS</td>
+          <td>进程实际占用</td>
+          <td>是不是泄漏（缓存、arena 都会涨）</td>
+      </tr>
+      <tr>
+          <td>打日志</td>
+          <td>每次分配/释放的流水</td>
+          <td>几万条里哪条没配对</td>
+      </tr>
+      <tr>
+          <td>进程退出时</td>
+          <td>进程都没了，无从查起</td>
+          <td>——</td>
+      </tr>
+  </tbody>
+</table>
+<p><strong>虚拟内存涨 ≠ 内存泄漏。</strong> glibc 的 arena、页缓存、延迟回收都会让 VIRT 涨；反过来，泄漏也未必立刻体现在 RSS 上（<code>malloc</code> 拿到的是虚拟页，不写就不落物理页）。</p>
+<p>所以需要一个**能精确定位到&quot;分配点&quot;**的东西。</p>
+<hr>
+<h2 id="二第一版把-malloc--free-换成自己的">二、第一版：把 <code>malloc</code> / <code>free</code> 换成自己的</h2>
+<h3 id="21-宏替换">2.1 宏替换</h3>
+<p>最直接的想法：所有分配都走我自己的函数，我在里面记账。</p>
+<div class="highlight"><pre tabindex="0" class="chroma"><code class="language-c" data-lang="c"><span class="line"><span class="cl"><span class="cp">#define _GNU_SOURCE
+</span></span></span><span class="line"><span class="cl"><span class="cp">#include</span> <span class="cpf">&lt;stdio.h&gt;</span><span class="cp">
+</span></span></span><span class="line"><span class="cl"><span class="cp">#include</span> <span class="cpf">&lt;stdlib.h&gt;</span><span class="cp">
+</span></span></span><span class="line"><span class="cl">
+</span></span><span class="line"><span class="cl"><span class="kt">void</span> <span class="o">*</span><span class="nf">nMalloc</span><span class="p">(</span><span class="kt">size_t</span> <span class="n">size</span><span class="p">,</span> <span class="k">const</span> <span class="kt">char</span> <span class="o">*</span><span class="n">file</span><span class="p">,</span> <span class="kt">int</span> <span class="n">line</span><span class="p">)</span> <span class="p">{</span>
+</span></span><span class="line"><span class="cl">    <span class="kt">void</span> <span class="o">*</span><span class="n">p</span> <span class="o">=</span> <span class="p">(</span><span class="n">malloc</span><span class="p">)(</span><span class="n">size</span><span class="p">);</span>
+</span></span><span class="line"><span class="cl">    <span class="nf">printf</span><span class="p">(</span><span class="s">&#34;nMalloc: %p, size: %lu  (%s:%d)</span><span class="se">\n</span><span class="s">&#34;</span><span class="p">,</span> <span class="n">p</span><span class="p">,</span> <span class="p">(</span><span class="kt">unsigned</span> <span class="kt">long</span><span class="p">)</span><span class="n">size</span><span class="p">,</span> <span class="n">file</span><span class="p">,</span> <span class="n">line</span><span class="p">);</span>
+</span></span><span class="line"><span class="cl">    <span class="k">return</span> <span class="n">p</span><span class="p">;</span>
+</span></span><span class="line"><span class="cl"><span class="p">}</span>
+</span></span><span class="line"><span class="cl">
+</span></span><span class="line"><span class="cl"><span class="kt">void</span> <span class="nf">nFree</span><span class="p">(</span><span class="kt">void</span> <span class="o">*</span><span class="n">p</span><span class="p">)</span> <span class="p">{</span>
+</span></span><span class="line"><span class="cl">    <span class="nf">printf</span><span class="p">(</span><span class="s">&#34;nFree:   %p</span><span class="se">\n</span><span class="s">&#34;</span><span class="p">,</span> <span class="n">p</span><span class="p">);</span>
+</span></span><span class="line"><span class="cl">    <span class="p">(</span><span class="n">free</span><span class="p">)(</span><span class="n">p</span><span class="p">);</span>
+</span></span><span class="line"><span class="cl"><span class="p">}</span>
+</span></span><span class="line"><span class="cl">
+</span></span><span class="line"><span class="cl"><span class="cp">#define malloc(size) nMalloc(size, __FILE__, __LINE__)
+</span></span></span><span class="line"><span class="cl"><span class="cp">#define free(p)      nFree(p)
+</span></span></span></code></pre></div><p>跑出来：</p>
+<pre tabindex="0"><code>nMalloc: 0x55d0a2b0, size: 5   (leak.c:20)
+nMalloc: 0x55d0a2d0, size: 10  (leak.c:21)
+nMalloc: 0x55d0a2f0, size: 15  (leak.c:22)
+nFree:   0x55d0a2b0
+nFree:   0x55d0a2f0
+</code></pre><p>三次分配、两次释放，<code>0x55d0a2d0</code> 没有对应的 <code>nFree</code>——泄漏点找到了。</p>
+<p>注意打印出来的地址间隔：<code>0x2b0 → 0x2d0 → 0x2f0</code>，每次差 <code>0x20</code>。这个 <code>0x20</code> 是什么，第七章会讲。</p>
+<h3 id="22-一个括号解决递归">2.2 一个括号，解决递归</h3>
+<p>这里有个经典的坑：<code>nMalloc</code> 里调了 <code>malloc</code>，而 <code>malloc</code> 已经被宏定义成 <code>nMalloc</code> 了。如果宏定义写在函数前面，预处理器会把 <code>nMalloc</code> 里的 <code>malloc(size)</code> 也展开：</p>
+<pre tabindex="0"><code>nMalloc() → malloc() → nMalloc() → malloc() → …… 栈溢出
+</code></pre><p>课程笔记给的解法是&quot;<strong>把宏定义挪到函数实现之后</strong>&quot;——确实能跑，但很脆：只要有人把 <code>#define</code> 往上挪一行，或者把函数拆到别的文件，就又炸了。</p>
+<p>更稳的写法是<strong>给函数名加括号</strong>：</p>
+<div class="highlight"><pre tabindex="0" class="chroma"><code class="language-c" data-lang="c"><span class="line"><span class="cl"><span class="kt">void</span> <span class="o">*</span><span class="n">p</span> <span class="o">=</span> <span class="p">(</span><span class="n">malloc</span><span class="p">)(</span><span class="n">size</span><span class="p">);</span>   <span class="c1">// ← 这样写，宏不会展开
+</span></span></span></code></pre></div><p>函数式宏只在标识符<strong>紧跟着左括号</strong>时才展开；<code>(malloc)(size)</code> 里 <code>malloc</code> 后面跟的是右括号，预处理器直接放过，老老实实调真 <code>malloc</code>。</p>
+<p>有了这个技巧，<code>#define</code> 放哪都行，也不用担心别人挪代码。<strong>这一对括号，是这个组件里性价比最高的两个字符。</strong></p>
+<h3 id="23-为什么宏只能单文件用">2.3 为什么宏只能单文件用</h3>
+<p>宏是<strong>编译期文本替换</strong>，作用域就是&quot;从 <code>#define</code> 那一行到文件末尾&quot;。这带来三个硬伤：</p>
+<ol>
+<li><strong>只对自己生效</strong>：<code>#define malloc</code> 写在 <code>a.c</code> 里，<code>b.c</code> 里的 <code>malloc</code> 还是系统的 <code>malloc</code>；</li>
+<li><strong>跨文件要逐个加</strong>：想让全局生效，得每个 <code>.c</code> 都 <code>#include</code> 一个定义了宏的头文件——第三方库的源码你改不了，<code>libevent</code>、<code>mysql</code> 内部的分配完全漏掉；</li>
+<li><strong>报错行号会飘</strong>：宏展开后编译器报错，位置常常指到 <code>#define</code> 那一行，而不是出错的调用点。</li>
+</ol>
+<p>所以要覆盖多文件、覆盖第三方库，得换一条路——<strong>在链接期把符号换掉</strong>，也就是 <code>dlsym</code> hook（第五章）。</p>
+<hr>
+<h2 id="三第二版用文件系统当账本">三、第二版：用文件系统当账本</h2>
+<p>打印日志能看出问题，但分配上万次之后，谁有耐心一行行比对？</p>
+<h3 id="31-分配建文件释放删文件">3.1 分配建文件，释放删文件</h3>
+<p>换一个思路：<strong>别记日志，直接把状态放到文件系统里。</strong></p>
+<ul>
+<li>每次 <code>malloc</code> 成功，在 <code>./mem/</code> 下建一个以指针地址命名的文件：<code>0x55d0a2d0.mem</code>；</li>
+<li>每次 <code>free</code>，把对应的文件 <code>unlink</code> 掉；</li>
+<li>程序退出后，<strong>目录里还剩哪个文件，哪个就是泄漏</strong>。</li>
+</ul>
+<img title="" src="https://cdn.jsdelivr.net/gh/foolwei-code/pictureBed@main/images/20261215105726925.png" alt="" width="401" data-align="center" />
+<p>这个设计妙在哪：</p>
+<ul>
+<li><strong>判定从&quot;比对&quot;变成了&quot;看目录&quot;</strong>：<code>ls ./mem</code> 一眼出结果，O(1) 复杂度；</li>
+<li><strong>文件名就是地址</strong>：不需要额外的索引结构，文件名天然唯一；</li>
+<li><strong>文件内容可以带上下文</strong>：分配大小、文件名、行号全都能塞进去。</li>
+</ul>
+<div class="highlight"><pre tabindex="0" class="chroma"><code class="language-c" data-lang="c"><span class="line"><span class="cl"><span class="kt">void</span> <span class="o">*</span><span class="nf">nMalloc</span><span class="p">(</span><span class="kt">size_t</span> <span class="n">size</span><span class="p">,</span> <span class="k">const</span> <span class="kt">char</span> <span class="o">*</span><span class="n">file</span><span class="p">,</span> <span class="kt">int</span> <span class="n">line</span><span class="p">)</span> <span class="p">{</span>
+</span></span><span class="line"><span class="cl">    <span class="kt">void</span> <span class="o">*</span><span class="n">p</span> <span class="o">=</span> <span class="p">(</span><span class="n">malloc</span><span class="p">)(</span><span class="n">size</span><span class="p">);</span>
+</span></span><span class="line"><span class="cl">    <span class="k">if</span> <span class="p">(</span><span class="n">p</span> <span class="o">==</span> <span class="nb">NULL</span><span class="p">)</span> <span class="k">return</span> <span class="nb">NULL</span><span class="p">;</span>
+</span></span><span class="line"><span class="cl">
+</span></span><span class="line"><span class="cl">    <span class="kt">char</span> <span class="n">path</span><span class="p">[</span><span class="mi">128</span><span class="p">];</span>
+</span></span><span class="line"><span class="cl">    <span class="nf">snprintf</span><span class="p">(</span><span class="n">path</span><span class="p">,</span> <span class="k">sizeof</span><span class="p">(</span><span class="n">path</span><span class="p">),</span> <span class="s">&#34;./mem/%p.mem&#34;</span><span class="p">,</span> <span class="n">p</span><span class="p">);</span>
+</span></span><span class="line"><span class="cl">
+</span></span><span class="line"><span class="cl">    <span class="n">FILE</span> <span class="o">*</span><span class="n">fp</span> <span class="o">=</span> <span class="nf">fopen</span><span class="p">(</span><span class="n">path</span><span class="p">,</span> <span class="s">&#34;w&#34;</span><span class="p">);</span>
+</span></span><span class="line"><span class="cl">    <span class="k">if</span> <span class="p">(</span><span class="n">fp</span><span class="p">)</span> <span class="p">{</span>
+</span></span><span class="line"><span class="cl">        <span class="nf">fprintf</span><span class="p">(</span><span class="n">fp</span><span class="p">,</span> <span class="s">&#34;[+]%s:%d, addr: %p, size: %lu</span><span class="se">\n</span><span class="s">&#34;</span><span class="p">,</span>
+</span></span><span class="line"><span class="cl">                <span class="n">file</span><span class="p">,</span> <span class="n">line</span><span class="p">,</span> <span class="n">p</span><span class="p">,</span> <span class="p">(</span><span class="kt">unsigned</span> <span class="kt">long</span><span class="p">)</span><span class="n">size</span><span class="p">);</span>
+</span></span><span class="line"><span class="cl">        <span class="nf">fclose</span><span class="p">(</span><span class="n">fp</span><span class="p">);</span>
+</span></span><span class="line"><span class="cl">    <span class="p">}</span>
+</span></span><span class="line"><span class="cl">    <span class="k">return</span> <span class="n">p</span><span class="p">;</span>
+</span></span><span class="line"><span class="cl"><span class="p">}</span>
+</span></span></code></pre></div><p>两个细节：<code>snprintf</code> 而不是 <code>sprintf</code>（防止路径拼爆栈上的缓冲区）；<code>fopen</code> 失败要判空（目录不存在、fd 用完都会失败），失败时<strong>照常返回指针</strong>，别因为记不了账把业务搞挂。</p>
+<h3 id="32-加行号__file__-与-__line__">3.2 加行号：<code>__FILE__</code> 与 <code>__LINE__</code></h3>
+<p>光有地址没用——<code>0x55d0a2d0</code> 不能告诉你这是哪行代码分配的。</p>
+<p><code>__FILE__</code> 和 <code>__LINE__</code> 是编译器预定义的宏，在<strong>编译期</strong>展开成当前源文件名和行号。把它们当成参数传给 <code>nMalloc</code>：</p>
+<div class="highlight"><pre tabindex="0" class="chroma"><code class="language-c" data-lang="c"><span class="line"><span class="cl"><span class="cp">#define malloc(size) nMalloc(size, __FILE__, __LINE__)
+</span></span></span></code></pre></div><p><code>./mem/0x55d0a2d0.mem</code> 的内容就变成了：</p>
+<pre tabindex="0"><code>[+]memleak.c:57, addr: 0x55d0a2d0, size: 10
+</code></pre><p><strong><code>memleak.c:57</code> —— 精确到行。</strong> 这正是第一版日志方案给不了的东西，也是宏方案相对 hook 方案唯一但致命的优势。</p>
+<h3 id="33-顺手抓双重释放">3.3 顺手抓双重释放</h3>
+<p><code>free</code> 的时候 <code>unlink</code> 一下：</p>
+<div class="highlight"><pre tabindex="0" class="chroma"><code class="language-c" data-lang="c"><span class="line"><span class="cl"><span class="kt">void</span> <span class="nf">nFree</span><span class="p">(</span><span class="kt">void</span> <span class="o">*</span><span class="n">p</span><span class="p">)</span> <span class="p">{</span>
+</span></span><span class="line"><span class="cl">    <span class="k">if</span> <span class="p">(</span><span class="n">p</span> <span class="o">==</span> <span class="nb">NULL</span><span class="p">)</span> <span class="k">return</span><span class="p">;</span>          <span class="cm">/* free(NULL) 是合法的空操作，必须先挡掉 */</span>
+</span></span><span class="line"><span class="cl">
+</span></span><span class="line"><span class="cl">    <span class="kt">char</span> <span class="n">path</span><span class="p">[</span><span class="mi">128</span><span class="p">];</span>
+</span></span><span class="line"><span class="cl">    <span class="nf">snprintf</span><span class="p">(</span><span class="n">path</span><span class="p">,</span> <span class="k">sizeof</span><span class="p">(</span><span class="n">path</span><span class="p">),</span> <span class="s">&#34;./mem/%p.mem&#34;</span><span class="p">,</span> <span class="n">p</span><span class="p">);</span>
+</span></span><span class="line"><span class="cl">    <span class="k">if</span> <span class="p">(</span><span class="nf">unlink</span><span class="p">(</span><span class="n">path</span><span class="p">)</span> <span class="o">&lt;</span> <span class="mi">0</span><span class="p">)</span> <span class="p">{</span>
+</span></span><span class="line"><span class="cl">        <span class="nf">fprintf</span><span class="p">(</span><span class="n">stderr</span><span class="p">,</span> <span class="s">&#34;[!] double free or untracked: %p</span><span class="se">\n</span><span class="s">&#34;</span><span class="p">,</span> <span class="n">p</span><span class="p">);</span>
+</span></span><span class="line"><span class="cl">    <span class="p">}</span>
+</span></span><span class="line"><span class="cl">    <span class="p">(</span><span class="n">free</span><span class="p">)(</span><span class="n">p</span><span class="p">);</span>
+</span></span><span class="line"><span class="cl"><span class="p">}</span>
+</span></span></code></pre></div><p><code>unlink</code> 返回 -1，说明这个地址在账本里<strong>查无此记录</strong>——要么它已经被释放过一次（文件被删了），要么它压根不是 <code>malloc</code> 出来的。两种情况都是 bug。</p>
+<p><strong>这里必须先把 <code>p == NULL</code> 挡掉。</strong> <code>free(NULL)</code> 在标准里是合法的空操作，但我们的 <code>snprintf</code> 会拼出 <code>./mem/(nil).mem</code>，<code>unlink</code> 失败，于是每个 <code>free(NULL)</code> 都会误报一条 &ldquo;double free&rdquo;。</p>
+<h3 id="34-完整代码">3.4 完整代码</h3>
+<div class="highlight"><pre tabindex="0" class="chroma"><code class="language-c" data-lang="c"><span class="line"><span class="cl"><span class="cp">#define _GNU_SOURCE
+</span></span></span><span class="line"><span class="cl"><span class="cp">#include</span> <span class="cpf">&lt;stdio.h&gt;</span><span class="cp">
+</span></span></span><span class="line"><span class="cl"><span class="cp">#include</span> <span class="cpf">&lt;stdlib.h&gt;</span><span class="cp">
+</span></span></span><span class="line"><span class="cl"><span class="cp">#include</span> <span class="cpf">&lt;string.h&gt;</span><span class="cp">
+</span></span></span><span class="line"><span class="cl"><span class="cp">#include</span> <span class="cpf">&lt;unistd.h&gt;</span><span class="cp">
+</span></span></span><span class="line"><span class="cl"><span class="cp">#include</span> <span class="cpf">&lt;sys/stat.h&gt;</span><span class="cp">
+</span></span></span><span class="line"><span class="cl">
+</span></span><span class="line"><span class="cl"><span class="cp">#define MEM_DIR &#34;./mem&#34;
+</span></span></span><span class="line"><span class="cl">
+</span></span><span class="line"><span class="cl"><span class="k">static</span> <span class="kt">int</span> <span class="n">enable</span> <span class="o">=</span> <span class="mi">0</span><span class="p">;</span>              <span class="cm">/* 总开关，见第四章 */</span>
+</span></span><span class="line"><span class="cl">
+</span></span><span class="line"><span class="cl"><span class="kt">void</span> <span class="o">*</span><span class="nf">nMalloc</span><span class="p">(</span><span class="kt">size_t</span> <span class="n">size</span><span class="p">,</span> <span class="k">const</span> <span class="kt">char</span> <span class="o">*</span><span class="n">file</span><span class="p">,</span> <span class="kt">int</span> <span class="n">line</span><span class="p">)</span> <span class="p">{</span>
+</span></span><span class="line"><span class="cl">    <span class="kt">void</span> <span class="o">*</span><span class="n">p</span> <span class="o">=</span> <span class="p">(</span><span class="n">malloc</span><span class="p">)(</span><span class="n">size</span><span class="p">);</span>       <span class="cm">/* 括号：阻止下面的宏展开 */</span>
+</span></span><span class="line"><span class="cl">    <span class="k">if</span> <span class="p">(</span><span class="o">!</span><span class="n">enable</span> <span class="o">||</span> <span class="n">p</span> <span class="o">==</span> <span class="nb">NULL</span><span class="p">)</span> <span class="k">return</span> <span class="n">p</span><span class="p">;</span>
+</span></span><span class="line"><span class="cl">
+</span></span><span class="line"><span class="cl">    <span class="kt">char</span> <span class="n">path</span><span class="p">[</span><span class="mi">128</span><span class="p">];</span>
+</span></span><span class="line"><span class="cl">    <span class="nf">snprintf</span><span class="p">(</span><span class="n">path</span><span class="p">,</span> <span class="k">sizeof</span><span class="p">(</span><span class="n">path</span><span class="p">),</span> <span class="n">MEM_DIR</span> <span class="s">&#34;/%p.mem&#34;</span><span class="p">,</span> <span class="n">p</span><span class="p">);</span>
+</span></span><span class="line"><span class="cl">
+</span></span><span class="line"><span class="cl">    <span class="n">FILE</span> <span class="o">*</span><span class="n">fp</span> <span class="o">=</span> <span class="nf">fopen</span><span class="p">(</span><span class="n">path</span><span class="p">,</span> <span class="s">&#34;w&#34;</span><span class="p">);</span>
+</span></span><span class="line"><span class="cl">    <span class="k">if</span> <span class="p">(</span><span class="n">fp</span><span class="p">)</span> <span class="p">{</span>
+</span></span><span class="line"><span class="cl">        <span class="nf">fprintf</span><span class="p">(</span><span class="n">fp</span><span class="p">,</span> <span class="s">&#34;[+]%s:%d, addr: %p, size: %lu</span><span class="se">\n</span><span class="s">&#34;</span><span class="p">,</span>
+</span></span><span class="line"><span class="cl">                <span class="n">file</span><span class="p">,</span> <span class="n">line</span><span class="p">,</span> <span class="n">p</span><span class="p">,</span> <span class="p">(</span><span class="kt">unsigned</span> <span class="kt">long</span><span class="p">)</span><span class="n">size</span><span class="p">);</span>
+</span></span><span class="line"><span class="cl">        <span class="nf">fclose</span><span class="p">(</span><span class="n">fp</span><span class="p">);</span>
+</span></span><span class="line"><span class="cl">    <span class="p">}</span>
+</span></span><span class="line"><span class="cl">    <span class="k">return</span> <span class="n">p</span><span class="p">;</span>
+</span></span><span class="line"><span class="cl"><span class="p">}</span>
+</span></span><span class="line"><span class="cl">
+</span></span><span class="line"><span class="cl"><span class="kt">void</span> <span class="nf">nFree</span><span class="p">(</span><span class="kt">void</span> <span class="o">*</span><span class="n">p</span><span class="p">,</span> <span class="k">const</span> <span class="kt">char</span> <span class="o">*</span><span class="n">file</span><span class="p">,</span> <span class="kt">int</span> <span class="n">line</span><span class="p">)</span> <span class="p">{</span>
+</span></span><span class="line"><span class="cl">    <span class="k">if</span> <span class="p">(</span><span class="n">p</span> <span class="o">==</span> <span class="nb">NULL</span><span class="p">)</span> <span class="k">return</span><span class="p">;</span>
+</span></span><span class="line"><span class="cl">    <span class="k">if</span> <span class="p">(</span><span class="n">enable</span><span class="p">)</span> <span class="p">{</span>
+</span></span><span class="line"><span class="cl">        <span class="kt">char</span> <span class="n">path</span><span class="p">[</span><span class="mi">128</span><span class="p">];</span>
+</span></span><span class="line"><span class="cl">        <span class="nf">snprintf</span><span class="p">(</span><span class="n">path</span><span class="p">,</span> <span class="k">sizeof</span><span class="p">(</span><span class="n">path</span><span class="p">),</span> <span class="n">MEM_DIR</span> <span class="s">&#34;/%p.mem&#34;</span><span class="p">,</span> <span class="n">p</span><span class="p">);</span>
+</span></span><span class="line"><span class="cl">        <span class="k">if</span> <span class="p">(</span><span class="nf">unlink</span><span class="p">(</span><span class="n">path</span><span class="p">)</span> <span class="o">&lt;</span> <span class="mi">0</span><span class="p">)</span>
+</span></span><span class="line"><span class="cl">            <span class="nf">fprintf</span><span class="p">(</span><span class="n">stderr</span><span class="p">,</span> <span class="s">&#34;[!] %s:%d double free: %p</span><span class="se">\n</span><span class="s">&#34;</span><span class="p">,</span> <span class="n">file</span><span class="p">,</span> <span class="n">line</span><span class="p">,</span> <span class="n">p</span><span class="p">);</span>
+</span></span><span class="line"><span class="cl">    <span class="p">}</span>
+</span></span><span class="line"><span class="cl">    <span class="p">(</span><span class="n">free</span><span class="p">)(</span><span class="n">p</span><span class="p">);</span>
+</span></span><span class="line"><span class="cl"><span class="p">}</span>
+</span></span><span class="line"><span class="cl">
+</span></span><span class="line"><span class="cl"><span class="cp">#define malloc(size) nMalloc(size, __FILE__, __LINE__)
+</span></span></span><span class="line"><span class="cl"><span class="cp">#define free(p)      nFree(p, __FILE__, __LINE__)
+</span></span></span><span class="line"><span class="cl">
+</span></span><span class="line"><span class="cl"><span class="cm">/* ---------------- 测试 ---------------- */</span>
+</span></span><span class="line"><span class="cl"><span class="kt">int</span> <span class="nf">main</span><span class="p">(</span><span class="kt">void</span><span class="p">)</span> <span class="p">{</span>
+</span></span><span class="line"><span class="cl">    <span class="nf">mkdir</span><span class="p">(</span><span class="n">MEM_DIR</span><span class="p">,</span> <span class="mo">0755</span><span class="p">);</span>
+</span></span><span class="line"><span class="cl">    <span class="n">enable</span> <span class="o">=</span> <span class="mi">1</span><span class="p">;</span>
+</span></span><span class="line"><span class="cl">
+</span></span><span class="line"><span class="cl">    <span class="kt">char</span> <span class="o">*</span><span class="n">p1</span> <span class="o">=</span> <span class="nf">malloc</span><span class="p">(</span><span class="mi">5</span><span class="p">);</span>
+</span></span><span class="line"><span class="cl">    <span class="kt">char</span> <span class="o">*</span><span class="n">p2</span> <span class="o">=</span> <span class="nf">malloc</span><span class="p">(</span><span class="mi">10</span><span class="p">);</span>
+</span></span><span class="line"><span class="cl">    <span class="kt">char</span> <span class="o">*</span><span class="n">p3</span> <span class="o">=</span> <span class="nf">malloc</span><span class="p">(</span><span class="mi">15</span><span class="p">);</span>
+</span></span><span class="line"><span class="cl">
+</span></span><span class="line"><span class="cl">    <span class="nf">free</span><span class="p">(</span><span class="n">p1</span><span class="p">);</span>
+</span></span><span class="line"><span class="cl">    <span class="nf">free</span><span class="p">(</span><span class="n">p3</span><span class="p">);</span>                       <span class="cm">/* p2 忘了释放 */</span>
+</span></span><span class="line"><span class="cl">
+</span></span><span class="line"><span class="cl">    <span class="k">return</span> <span class="mi">0</span><span class="p">;</span>
+</span></span><span class="line"><span class="cl"><span class="p">}</span>
+</span></span></code></pre></div><p>编译运行后：</p>
+<div class="highlight"><pre tabindex="0" class="chroma"><code class="language-bash" data-lang="bash"><span class="line"><span class="cl">$ gcc -g -O0 memleak.c -o memleak <span class="o">&amp;&amp;</span> ./memleak
+</span></span><span class="line"><span class="cl">$ ls ./mem
+</span></span><span class="line"><span class="cl">0x55d0a2d0.mem
+</span></span><span class="line"><span class="cl">$ cat ./mem/0x55d0a2d0.mem
+</span></span><span class="line"><span class="cl"><span class="o">[</span>+<span class="o">]</span>memleak.c:57, addr: 0x55d0a2d0, size: <span class="m">10</span>
+</span></span></code></pre></div><p><strong>一个文件、一行内容，泄漏点钉死在 57 行。</strong></p>
+<hr>
+<h2 id="四开关生产环境怎么开">四、开关：生产环境怎么开</h2>
+<p>检测组件是有代价的：每次分配都要 <code>fopen</code> + <code>fprintf</code> + <code>fclose</code>，等于给 <code>malloc</code> 加了一次磁盘 IO。<strong>这东西绝不能常驻线上</strong>。</p>
+<p>所以需要一个开关：</p>
+<div class="highlight"><pre tabindex="0" class="chroma"><code class="language-c" data-lang="c"><span class="line"><span class="cl"><span class="k">static</span> <span class="kt">int</span> <span class="n">enable</span> <span class="o">=</span> <span class="mi">0</span><span class="p">;</span>   <span class="cm">/* 默认关 */</span>
+</span></span><span class="line"><span class="cl">
+</span></span><span class="line"><span class="cl"><span class="kt">void</span> <span class="o">*</span><span class="nf">nMalloc</span><span class="p">(</span><span class="kt">size_t</span> <span class="n">size</span><span class="p">,</span> <span class="k">const</span> <span class="kt">char</span> <span class="o">*</span><span class="n">file</span><span class="p">,</span> <span class="kt">int</span> <span class="n">line</span><span class="p">)</span> <span class="p">{</span>
+</span></span><span class="line"><span class="cl">    <span class="kt">void</span> <span class="o">*</span><span class="n">p</span> <span class="o">=</span> <span class="p">(</span><span class="n">malloc</span><span class="p">)(</span><span class="n">size</span><span class="p">);</span>
+</span></span><span class="line"><span class="cl">    <span class="k">if</span> <span class="p">(</span><span class="o">!</span><span class="n">enable</span><span class="p">)</span> <span class="k">return</span> <span class="n">p</span><span class="p">;</span>      <span class="cm">/* 关着的时候只多一个分支判断 */</span>
+</span></span><span class="line"><span class="cl">    <span class="p">...</span>
+</span></span><span class="line"><span class="cl"><span class="p">}</span>
+</span></span></code></pre></div><p>关掉时，每次分配只多一次 <code>if</code>，性能损失可以忽略；打开时才记账。</p>
+<h3 id="怎么热更新">怎么热更新</h3>
+<p>不想重启进程，就把开关放到配置文件里：</p>
+<pre tabindex="0"><code># memory.conf
+memory_leak_check = 1
+</code></pre><p>进程里起一个后台线程，每隔几秒 <code>stat</code> 一下配置文件；<code>mtime</code> 变了就重新读一遍，更新 <code>enable</code>。这样运维只要改一行配置，不用重启，检测就开了。</p>
+<h3 id="线上排查的标准动作">线上排查的标准动作</h3>
+<p>课程里给的实践是&quot;<strong>打开开关跑 10 分钟</strong>&quot;：</p>
+<ol>
+<li>线上怀疑泄漏 → 改配置打开开关；</li>
+<li>跑 10 分钟，让业务把典型的分配路径都走一遍；</li>
+<li>改配置关掉开关（避免继续产生文件）；</li>
+<li><code>ls ./mem</code> 看残留，<code>cat</code> 看内容，对照源码定位。</li>
+</ol>
+<p>10 分钟够不够？够——<strong>泄漏是持续累积的，只要路径被走到就会留下痕迹</strong>，不需要等它把内存吃满。</p>
+<h3 id="两个必须注意的点">两个必须注意的点</h3>
+<ul>
+<li><strong>目录会堆文件</strong>：每次分配一个文件，10 分钟可能几十万个，记得定期清理 <code>./mem/</code>；</li>
+<li><strong>多线程要加锁</strong>：文件操作不是原子的，多线程同时 <code>fopen</code>/<code>unlink</code> 同一个路径会互相踩，需要一把锁保护（或者干脆每个线程一个子目录）。</li>
+</ul>
+<hr>
+<h2 id="五多文件与第三方库只能上-hook">五、多文件与第三方库：只能上 hook</h2>
+<p>宏方案的天花板很明确：<strong>改不了源码的地方，它就无能为力</strong>。第三方库（<code>libevent</code>、<code>hiredis</code>、<code>mysqlclient</code>）内部的 <code>malloc</code>，你没法给它们 <code>#include</code> 一个头文件。</p>
+<p>这时要换思路：<strong>不动源码，直接把符号换掉。</strong></p>
+<img title="" src="https://cdn.jsdelivr.net/gh/foolwei-code/pictureBed@main/images/20261215105722247.png" alt="" width="442" data-align="center" />
+<h3 id="51-dlsymrtld_next">5.1 <code>dlsym(RTLD_NEXT)</code></h3>
+<p>Linux 动态链接的符号查找是有顺序的：可执行文件自己定义的符号排在最前面，然后是各个 <code>.so</code>。所以只要<strong>我们自己也定义一个叫 <code>malloc</code> 的函数</strong>，链接器就会优先用我们的；而原来的那个，用 <code>dlsym</code> 找回来：</p>
+<div class="highlight"><pre tabindex="0" class="chroma"><code class="language-c" data-lang="c"><span class="line"><span class="cl"><span class="cp">#define _GNU_SOURCE                 </span><span class="cm">/* RTLD_NEXT 需要它，必须写在最前面 */</span><span class="cp">
+</span></span></span><span class="line"><span class="cl"><span class="cp">#include</span> <span class="cpf">&lt;dlfcn.h&gt;</span><span class="cp">
+</span></span></span><span class="line"><span class="cl">
+</span></span><span class="line"><span class="cl"><span class="k">typedef</span> <span class="kt">void</span> <span class="o">*</span><span class="p">(</span><span class="o">*</span><span class="kt">malloc_t</span><span class="p">)(</span><span class="kt">size_t</span><span class="p">);</span>
+</span></span><span class="line"><span class="cl"><span class="k">typedef</span> <span class="nf">void</span>  <span class="p">(</span><span class="o">*</span><span class="kt">free_t</span><span class="p">)(</span><span class="kt">void</span> <span class="o">*</span><span class="p">);</span>
+</span></span><span class="line"><span class="cl">
+</span></span><span class="line"><span class="cl"><span class="k">static</span> <span class="kt">malloc_t</span> <span class="n">real_malloc</span> <span class="o">=</span> <span class="nb">NULL</span><span class="p">;</span>
+</span></span><span class="line"><span class="cl"><span class="k">static</span> <span class="kt">free_t</span>   <span class="n">real_free</span>   <span class="o">=</span> <span class="nb">NULL</span><span class="p">;</span>
+</span></span><span class="line"><span class="cl">
+</span></span><span class="line"><span class="cl"><span class="k">static</span> <span class="kt">void</span> <span class="nf">init_hook</span><span class="p">(</span><span class="kt">void</span><span class="p">)</span> <span class="p">{</span>
+</span></span><span class="line"><span class="cl">    <span class="k">if</span> <span class="p">(</span><span class="n">real_malloc</span><span class="p">)</span> <span class="k">return</span><span class="p">;</span>
+</span></span><span class="line"><span class="cl">    <span class="n">real_malloc</span> <span class="o">=</span> <span class="p">(</span><span class="kt">malloc_t</span><span class="p">)</span><span class="nf">dlsym</span><span class="p">(</span><span class="n">RTLD_NEXT</span><span class="p">,</span> <span class="s">&#34;malloc&#34;</span><span class="p">);</span>
+</span></span><span class="line"><span class="cl">    <span class="n">real_free</span>   <span class="o">=</span> <span class="p">(</span><span class="kt">free_t</span><span class="p">)</span><span class="nf">dlsym</span><span class="p">(</span><span class="n">RTLD_NEXT</span><span class="p">,</span> <span class="s">&#34;free&#34;</span><span class="p">);</span>
+</span></span><span class="line"><span class="cl">    <span class="k">if</span> <span class="p">(</span><span class="o">!</span><span class="n">real_malloc</span> <span class="o">||</span> <span class="o">!</span><span class="n">real_free</span><span class="p">)</span> <span class="p">{</span>
+</span></span><span class="line"><span class="cl">        <span class="nf">fprintf</span><span class="p">(</span><span class="n">stderr</span><span class="p">,</span> <span class="s">&#34;dlsym failed: %s</span><span class="se">\n</span><span class="s">&#34;</span><span class="p">,</span> <span class="nf">dlerror</span><span class="p">());</span>
+</span></span><span class="line"><span class="cl">        <span class="nf">_exit</span><span class="p">(</span><span class="mi">1</span><span class="p">);</span>
+</span></span><span class="line"><span class="cl">    <span class="p">}</span>
+</span></span><span class="line"><span class="cl"><span class="p">}</span>
+</span></span></code></pre></div><p><code>RTLD_NEXT</code> 的意思是&quot;<strong>在我之后</strong>找这个符号&quot;——跳过我们自己，拿到 libc 里的真身。</p>
+<p>三个必须注意的地方：</p>
+<table>
+  <thead>
+      <tr>
+          <th>坑</th>
+          <th>后果</th>
+      </tr>
+  </thead>
+  <tbody>
+      <tr>
+          <td>没写 <code>#define _GNU_SOURCE</code></td>
+          <td><code>RTLD_NEXT</code> 未定义，编译不过</td>
+      </tr>
+      <tr>
+          <td>没 <code>#include &lt;dlfcn.h&gt;</code></td>
+          <td><code>dlsym</code> 隐式声明返回 <code>int</code>，指针被截断成 32 位，运行时段错误</td>
+      </tr>
+      <tr>
+          <td>忘了 <code>-ldl</code></td>
+          <td><code>undefined reference to 'dlsym'</code>（glibc 2.34 之后 <code>libdl</code> 并入 <code>libc</code>，可以省，但加上无害）</td>
+      </tr>
+  </tbody>
+</table>
+<h3 id="52-递归套娃printf-自己也会-malloc">5.2 递归套娃：<code>printf</code> 自己也会 <code>malloc</code></h3>
+<p>真正的坑在这儿：<strong>记录函数里用了 <code>fprintf</code>，而 <code>fprintf</code> 内部可能会分配内存。</strong></p>
+<pre tabindex="0"><code>我们的 malloc() → record_alloc() → fprintf() → libc 又调 malloc() → 又进我们的 malloc() → ……
+</code></pre><img title="" src="https://cdn.jsdelivr.net/gh/foolwei-code/pictureBed@main/images/20261215105732013.png" alt="" width="419" data-align="center" />
+<p>解法是一个状态标记：<strong>进记录函数前置位，出来恢复</strong>。</p>
+<div class="highlight"><pre tabindex="0" class="chroma"><code class="language-c" data-lang="c"><span class="line"><span class="cl"><span class="k">static</span> <span class="n">__thread</span> <span class="kt">int</span> <span class="n">in_record</span> <span class="o">=</span> <span class="mi">0</span><span class="p">;</span>
+</span></span><span class="line"><span class="cl">
+</span></span><span class="line"><span class="cl"><span class="kt">void</span> <span class="o">*</span><span class="nf">malloc</span><span class="p">(</span><span class="kt">size_t</span> <span class="n">size</span><span class="p">)</span> <span class="p">{</span>
+</span></span><span class="line"><span class="cl">    <span class="k">if</span> <span class="p">(</span><span class="o">!</span><span class="n">real_malloc</span><span class="p">)</span> <span class="nf">init_hook</span><span class="p">();</span>
+</span></span><span class="line"><span class="cl">
+</span></span><span class="line"><span class="cl">    <span class="kt">void</span> <span class="o">*</span><span class="n">p</span> <span class="o">=</span> <span class="nf">real_malloc</span><span class="p">(</span><span class="n">size</span><span class="p">);</span>
+</span></span><span class="line"><span class="cl">
+</span></span><span class="line"><span class="cl">    <span class="k">if</span> <span class="p">(</span><span class="n">p</span> <span class="o">&amp;&amp;</span> <span class="o">!</span><span class="n">in_record</span><span class="p">)</span> <span class="p">{</span>          <span class="cm">/* 已经在记录中，就直接放行 */</span>
+</span></span><span class="line"><span class="cl">        <span class="n">in_record</span> <span class="o">=</span> <span class="mi">1</span><span class="p">;</span>
+</span></span><span class="line"><span class="cl">        <span class="nf">record_alloc</span><span class="p">(</span><span class="n">p</span><span class="p">,</span> <span class="n">size</span><span class="p">,</span> <span class="nf">__builtin_return_address</span><span class="p">(</span><span class="mi">0</span><span class="p">));</span>
+</span></span><span class="line"><span class="cl">        <span class="n">in_record</span> <span class="o">=</span> <span class="mi">0</span><span class="p">;</span>
+</span></span><span class="line"><span class="cl">    <span class="p">}</span>
+</span></span><span class="line"><span class="cl">    <span class="k">return</span> <span class="n">p</span><span class="p">;</span>
+</span></span><span class="line"><span class="cl"><span class="p">}</span>
+</span></span></code></pre></div><h3 id="53-为什么用-__thread-而不是全局变量">5.3 为什么用 <code>__thread</code> 而不是全局变量</h3>
+<p>课程笔记里用的是<strong>全局</strong>的 <code>enable</code> 标志。单线程没问题，多线程就会出事：</p>
+<pre tabindex="0"><code>线程 A: in_record = 1  ← 正在写文件
+线程 B: malloc() → 看到 in_record == 1 → 跳过记录  ← 这次分配丢了
+线程 A: in_record = 0
+</code></pre><p>A 的&quot;正在记录&quot;状态把 B 的记录也屏蔽了。加锁能解决，但<strong>在 malloc 里加锁太危险</strong>（锁本身可能分配内存，而且每个分配都抢锁，性能直接崩）。</p>
+<p>正确做法是 <strong><code>__thread</code></strong>：每个线程一份独立副本，互不干扰，而且访问 TLS 几乎零开销。</p>
+<div class="highlight"><pre tabindex="0" class="chroma"><code class="language-c" data-lang="c"><span class="line"><span class="cl"><span class="k">static</span> <span class="n">__thread</span> <span class="kt">int</span> <span class="n">in_record</span> <span class="o">=</span> <span class="mi">0</span><span class="p">;</span>
+</span></span></code></pre></div><h3 id="54-完整代码">5.4 完整代码</h3>
+<div class="highlight"><pre tabindex="0" class="chroma"><code class="language-c" data-lang="c"><span class="line"><span class="cl"><span class="cp">#define _GNU_SOURCE
+</span></span></span><span class="line"><span class="cl"><span class="cp">#include</span> <span class="cpf">&lt;dlfcn.h&gt;</span><span class="cp">
+</span></span></span><span class="line"><span class="cl"><span class="cp">#include</span> <span class="cpf">&lt;stdio.h&gt;</span><span class="cp">
+</span></span></span><span class="line"><span class="cl"><span class="cp">#include</span> <span class="cpf">&lt;stdlib.h&gt;</span><span class="cp">
+</span></span></span><span class="line"><span class="cl"><span class="cp">#include</span> <span class="cpf">&lt;string.h&gt;</span><span class="cp">
+</span></span></span><span class="line"><span class="cl"><span class="cp">#include</span> <span class="cpf">&lt;unistd.h&gt;</span><span class="cp">
+</span></span></span><span class="line"><span class="cl"><span class="cp">#include</span> <span class="cpf">&lt;sys/stat.h&gt;</span><span class="cp">
+</span></span></span><span class="line"><span class="cl">
+</span></span><span class="line"><span class="cl"><span class="cp">#define MEM_DIR &#34;./mem&#34;
+</span></span></span><span class="line"><span class="cl">
+</span></span><span class="line"><span class="cl"><span class="k">typedef</span> <span class="kt">void</span> <span class="o">*</span><span class="p">(</span><span class="o">*</span><span class="kt">malloc_t</span><span class="p">)(</span><span class="kt">size_t</span><span class="p">);</span>
+</span></span><span class="line"><span class="cl"><span class="k">typedef</span> <span class="nf">void</span>  <span class="p">(</span><span class="o">*</span><span class="kt">free_t</span><span class="p">)(</span><span class="kt">void</span> <span class="o">*</span><span class="p">);</span>
+</span></span><span class="line"><span class="cl">
+</span></span><span class="line"><span class="cl"><span class="k">static</span> <span class="kt">malloc_t</span> <span class="n">real_malloc</span> <span class="o">=</span> <span class="nb">NULL</span><span class="p">;</span>
+</span></span><span class="line"><span class="cl"><span class="k">static</span> <span class="kt">free_t</span>   <span class="n">real_free</span>   <span class="o">=</span> <span class="nb">NULL</span><span class="p">;</span>
+</span></span><span class="line"><span class="cl"><span class="k">static</span> <span class="n">__thread</span> <span class="kt">int</span> <span class="n">in_record</span> <span class="o">=</span> <span class="mi">0</span><span class="p">;</span>
+</span></span><span class="line"><span class="cl">
+</span></span><span class="line"><span class="cl"><span class="k">static</span> <span class="kt">void</span> <span class="nf">init_hook</span><span class="p">(</span><span class="kt">void</span><span class="p">)</span> <span class="p">{</span>
+</span></span><span class="line"><span class="cl">    <span class="k">if</span> <span class="p">(</span><span class="n">real_malloc</span><span class="p">)</span> <span class="k">return</span><span class="p">;</span>
+</span></span><span class="line"><span class="cl">    <span class="n">real_malloc</span> <span class="o">=</span> <span class="p">(</span><span class="kt">malloc_t</span><span class="p">)</span><span class="nf">dlsym</span><span class="p">(</span><span class="n">RTLD_NEXT</span><span class="p">,</span> <span class="s">&#34;malloc&#34;</span><span class="p">);</span>
+</span></span><span class="line"><span class="cl">    <span class="n">real_free</span>   <span class="o">=</span> <span class="p">(</span><span class="kt">free_t</span><span class="p">)</span><span class="nf">dlsym</span><span class="p">(</span><span class="n">RTLD_NEXT</span><span class="p">,</span> <span class="s">&#34;free&#34;</span><span class="p">);</span>
+</span></span><span class="line"><span class="cl">    <span class="k">if</span> <span class="p">(</span><span class="o">!</span><span class="n">real_malloc</span> <span class="o">||</span> <span class="o">!</span><span class="n">real_free</span><span class="p">)</span> <span class="p">{</span>
+</span></span><span class="line"><span class="cl">        <span class="nf">fprintf</span><span class="p">(</span><span class="n">stderr</span><span class="p">,</span> <span class="s">&#34;dlsym failed: %s</span><span class="se">\n</span><span class="s">&#34;</span><span class="p">,</span> <span class="nf">dlerror</span><span class="p">());</span>
+</span></span><span class="line"><span class="cl">        <span class="nf">_exit</span><span class="p">(</span><span class="mi">1</span><span class="p">);</span>
+</span></span><span class="line"><span class="cl">    <span class="p">}</span>
+</span></span><span class="line"><span class="cl"><span class="p">}</span>
+</span></span><span class="line"><span class="cl">
+</span></span><span class="line"><span class="cl"><span class="cm">/* constructor：在 main 之前就把真身找好，避免第一次 malloc 时重入 */</span>
+</span></span><span class="line"><span class="cl"><span class="nf">__attribute__</span><span class="p">((</span><span class="n">constructor</span><span class="p">))</span> <span class="k">static</span> <span class="kt">void</span> <span class="nf">hook_ctor</span><span class="p">(</span><span class="kt">void</span><span class="p">)</span> <span class="p">{</span>
+</span></span><span class="line"><span class="cl">    <span class="nf">mkdir</span><span class="p">(</span><span class="n">MEM_DIR</span><span class="p">,</span> <span class="mo">0755</span><span class="p">);</span>
+</span></span><span class="line"><span class="cl">    <span class="nf">init_hook</span><span class="p">();</span>
+</span></span><span class="line"><span class="cl"><span class="p">}</span>
+</span></span><span class="line"><span class="cl">
+</span></span><span class="line"><span class="cl"><span class="k">static</span> <span class="kt">void</span> <span class="nf">record_alloc</span><span class="p">(</span><span class="kt">void</span> <span class="o">*</span><span class="n">p</span><span class="p">,</span> <span class="kt">size_t</span> <span class="n">size</span><span class="p">,</span> <span class="kt">void</span> <span class="o">*</span><span class="n">caller</span><span class="p">)</span> <span class="p">{</span>
+</span></span><span class="line"><span class="cl">    <span class="kt">char</span> <span class="n">path</span><span class="p">[</span><span class="mi">128</span><span class="p">];</span>
+</span></span><span class="line"><span class="cl">    <span class="nf">snprintf</span><span class="p">(</span><span class="n">path</span><span class="p">,</span> <span class="k">sizeof</span><span class="p">(</span><span class="n">path</span><span class="p">),</span> <span class="n">MEM_DIR</span> <span class="s">&#34;/%p.mem&#34;</span><span class="p">,</span> <span class="n">p</span><span class="p">);</span>
+</span></span><span class="line"><span class="cl">
+</span></span><span class="line"><span class="cl">    <span class="n">FILE</span> <span class="o">*</span><span class="n">fp</span> <span class="o">=</span> <span class="nf">fopen</span><span class="p">(</span><span class="n">path</span><span class="p">,</span> <span class="s">&#34;w&#34;</span><span class="p">);</span>
+</span></span><span class="line"><span class="cl">    <span class="k">if</span> <span class="p">(</span><span class="o">!</span><span class="n">fp</span><span class="p">)</span> <span class="k">return</span><span class="p">;</span>
+</span></span><span class="line"><span class="cl">    <span class="nf">fprintf</span><span class="p">(</span><span class="n">fp</span><span class="p">,</span> <span class="s">&#34;[+]addr: %p, size: %lu, caller: %p</span><span class="se">\n</span><span class="s">&#34;</span><span class="p">,</span>
+</span></span><span class="line"><span class="cl">            <span class="n">p</span><span class="p">,</span> <span class="p">(</span><span class="kt">unsigned</span> <span class="kt">long</span><span class="p">)</span><span class="n">size</span><span class="p">,</span> <span class="n">caller</span><span class="p">);</span>
+</span></span><span class="line"><span class="cl">    <span class="nf">fclose</span><span class="p">(</span><span class="n">fp</span><span class="p">);</span>
+</span></span><span class="line"><span class="cl"><span class="p">}</span>
+</span></span><span class="line"><span class="cl">
+</span></span><span class="line"><span class="cl"><span class="k">static</span> <span class="kt">void</span> <span class="nf">record_free</span><span class="p">(</span><span class="kt">void</span> <span class="o">*</span><span class="n">p</span><span class="p">)</span> <span class="p">{</span>
+</span></span><span class="line"><span class="cl">    <span class="kt">char</span> <span class="n">path</span><span class="p">[</span><span class="mi">128</span><span class="p">];</span>
+</span></span><span class="line"><span class="cl">    <span class="nf">snprintf</span><span class="p">(</span><span class="n">path</span><span class="p">,</span> <span class="k">sizeof</span><span class="p">(</span><span class="n">path</span><span class="p">),</span> <span class="n">MEM_DIR</span> <span class="s">&#34;/%p.mem&#34;</span><span class="p">,</span> <span class="n">p</span><span class="p">);</span>
+</span></span><span class="line"><span class="cl">    <span class="k">if</span> <span class="p">(</span><span class="nf">unlink</span><span class="p">(</span><span class="n">path</span><span class="p">)</span> <span class="o">&lt;</span> <span class="mi">0</span><span class="p">)</span>
+</span></span><span class="line"><span class="cl">        <span class="nf">fprintf</span><span class="p">(</span><span class="n">stderr</span><span class="p">,</span> <span class="s">&#34;[!] double free or untracked: %p</span><span class="se">\n</span><span class="s">&#34;</span><span class="p">,</span> <span class="n">p</span><span class="p">);</span>
+</span></span><span class="line"><span class="cl"><span class="p">}</span>
+</span></span><span class="line"><span class="cl">
+</span></span><span class="line"><span class="cl"><span class="kt">void</span> <span class="o">*</span><span class="nf">malloc</span><span class="p">(</span><span class="kt">size_t</span> <span class="n">size</span><span class="p">)</span> <span class="p">{</span>
+</span></span><span class="line"><span class="cl">    <span class="k">if</span> <span class="p">(</span><span class="o">!</span><span class="n">real_malloc</span><span class="p">)</span> <span class="nf">init_hook</span><span class="p">();</span>
+</span></span><span class="line"><span class="cl">    <span class="kt">void</span> <span class="o">*</span><span class="n">p</span> <span class="o">=</span> <span class="nf">real_malloc</span><span class="p">(</span><span class="n">size</span><span class="p">);</span>
+</span></span><span class="line"><span class="cl">
+</span></span><span class="line"><span class="cl">    <span class="k">if</span> <span class="p">(</span><span class="n">p</span> <span class="o">&amp;&amp;</span> <span class="o">!</span><span class="n">in_record</span><span class="p">)</span> <span class="p">{</span>
+</span></span><span class="line"><span class="cl">        <span class="n">in_record</span> <span class="o">=</span> <span class="mi">1</span><span class="p">;</span>
+</span></span><span class="line"><span class="cl">        <span class="nf">record_alloc</span><span class="p">(</span><span class="n">p</span><span class="p">,</span> <span class="n">size</span><span class="p">,</span> <span class="nf">__builtin_return_address</span><span class="p">(</span><span class="mi">0</span><span class="p">));</span>
+</span></span><span class="line"><span class="cl">        <span class="n">in_record</span> <span class="o">=</span> <span class="mi">0</span><span class="p">;</span>
+</span></span><span class="line"><span class="cl">    <span class="p">}</span>
+</span></span><span class="line"><span class="cl">    <span class="k">return</span> <span class="n">p</span><span class="p">;</span>
+</span></span><span class="line"><span class="cl"><span class="p">}</span>
+</span></span><span class="line"><span class="cl">
+</span></span><span class="line"><span class="cl"><span class="kt">void</span> <span class="nf">free</span><span class="p">(</span><span class="kt">void</span> <span class="o">*</span><span class="n">p</span><span class="p">)</span> <span class="p">{</span>
+</span></span><span class="line"><span class="cl">    <span class="k">if</span> <span class="p">(</span><span class="n">p</span> <span class="o">==</span> <span class="nb">NULL</span><span class="p">)</span> <span class="k">return</span><span class="p">;</span>
+</span></span><span class="line"><span class="cl">    <span class="k">if</span> <span class="p">(</span><span class="o">!</span><span class="n">real_free</span><span class="p">)</span> <span class="nf">init_hook</span><span class="p">();</span>
+</span></span><span class="line"><span class="cl">
+</span></span><span class="line"><span class="cl">    <span class="k">if</span> <span class="p">(</span><span class="o">!</span><span class="n">in_record</span><span class="p">)</span> <span class="p">{</span>
+</span></span><span class="line"><span class="cl">        <span class="n">in_record</span> <span class="o">=</span> <span class="mi">1</span><span class="p">;</span>
+</span></span><span class="line"><span class="cl">        <span class="nf">record_free</span><span class="p">(</span><span class="n">p</span><span class="p">);</span>
+</span></span><span class="line"><span class="cl">        <span class="n">in_record</span> <span class="o">=</span> <span class="mi">0</span><span class="p">;</span>
+</span></span><span class="line"><span class="cl">    <span class="p">}</span>
+</span></span><span class="line"><span class="cl">    <span class="nf">real_free</span><span class="p">(</span><span class="n">p</span><span class="p">);</span>
+</span></span><span class="line"><span class="cl"><span class="p">}</span>
+</span></span></code></pre></div><p>编译：</p>
+<div class="highlight"><pre tabindex="0" class="chroma"><code class="language-bash" data-lang="bash"><span class="line"><span class="cl">gcc -g -O0 memleak.c -o memleak -ldl
+</span></span></code></pre></div><blockquote>
+<p>为什么用 <code>constructor</code> 而不是&quot;首次调用时懒初始化&quot;：<code>dlsym</code> 内部可能会分配内存，如果第一次 <code>malloc</code> 进来才开始 <code>dlsym</code>，这期间再进来一次 <code>malloc</code>，<code>real_malloc</code> 还是 <code>NULL</code>，直接空指针崩溃。<code>constructor</code> 在 <code>main</code> 之前执行，把这个问题从根上避开。（兜底方案：初始化窗口里返回 <code>__libc_malloc(size)</code>。）</p>
+</blockquote>
+<hr>
+<h2 id="六从地址到行号">六、从地址到行号</h2>
+<p>hook 版拿不到 <code>__FILE__</code> / <code>__LINE__</code>（宏展开只发生在源码里），只记下了<strong>调用者的地址</strong>。得想办法把地址还原成行号。</p>
+<h3 id="61-__builtin_return_address">6.1 <code>__builtin_return_address</code></h3>
+<p>GCC 内建函数，取当前函数的<strong>返回地址</strong>——也就是&quot;谁调了我&quot;。</p>
+<table>
+  <thead>
+      <tr>
+          <th>参数</th>
+          <th>含义</th>
+      </tr>
+  </thead>
+  <tbody>
+      <tr>
+          <td><code>__builtin_return_address(0)</code></td>
+          <td>直接调用者的返回地址</td>
+      </tr>
+      <tr>
+          <td><code>__builtin_return_address(1)</code></td>
+          <td>上一级的调用者</td>
+      </tr>
+      <tr>
+          <td><code>__builtin_return_address(N)</code></td>
+          <td>往上第 N+1 级</td>
+      </tr>
+  </tbody>
+</table>
+<p>在我们的 <code>malloc</code> 里写 <code>__builtin_return_address(0)</code>，拿到的就是<strong>业务代码里调用 <code>malloc</code> 的那一行的下一条指令地址</strong>。</p>
+<p><strong>注意取的位置</strong>：必须写在 <code>malloc()</code> 函数体里，不能写在 <code>record_alloc()</code> 里——写在后者的 <code>(0)</code> 拿到的是 <code>malloc</code> 的返回地址，不是业务代码的。</p>
+<h3 id="62-addr2line地址--文件行号">6.2 <code>addr2line</code>：地址 → 文件:行号</h3>
+<p>地址有了，还原交给 binutils 的 <code>addr2line</code>：</p>
+<img title="" src="https://cdn.jsdelivr.net/gh/foolwei-code/pictureBed@main/images/20261215105737247.png" alt="" width="443" data-align="center" />
+<div class="highlight"><pre tabindex="0" class="chroma"><code class="language-bash" data-lang="bash"><span class="line"><span class="cl">$ cat ./mem/0x55d0a2d0.mem
+</span></span><span class="line"><span class="cl"><span class="o">[</span>+<span class="o">]</span>addr: 0x55d0a2d0, size: 10, caller: 0x4011a6
+</span></span><span class="line"><span class="cl">
+</span></span><span class="line"><span class="cl">$ addr2line -f -e ./memleak 0x4011a6
+</span></span><span class="line"><span class="cl">leak_me
+</span></span><span class="line"><span class="cl">/home/wei/blog/memleak.c:57
+</span></span></code></pre></div><p><code>-f</code> 同时打印函数名，<code>-e</code> 指定可执行文件。输出的第二行就是<strong>文件名:行号</strong>——绕了一圈，又回到了 <code>memleak.c:57</code>。</p>
+<h3 id="63-会让行号失真的三个坑">6.3 会让行号失真的三个坑</h3>
+<ol>
+<li><strong>没加 <code>-g</code></strong>：<code>addr2line</code> 只能输出 <code>??:0</code>。调试信息是编译时塞进去的，事后补不回来。</li>
+<li><strong>开了优化（<code>-O2</code>）</strong>：函数被内联、指令被重排，返回地址对应的行号可能指到调用点的下一行，甚至指向被内联的函数。<strong>调试期统一用 <code>-g -O0</code></strong>；如果必须开优化，至少加 <code>-fno-omit-frame-pointer</code>，否则 <code>__builtin_return_address(N)</code>（N&gt;0）根本取不准。</li>
+<li><strong>第三方库</strong>：<code>libevent</code> 的 <code>.so</code> 是 release 版编的，没有调试符号，<code>addr2line</code> 只能给你一个地址。<strong>只能判断&quot;有泄漏&quot;，定位不到行</strong>——这一点第八章还会再提。</li>
+</ol>
+<hr>
+<h2 id="七几个底层细节">七、几个底层细节</h2>
+<h3 id="71-分配粒度0x20-和-0x30">7.1 分配粒度：<code>0x20</code> 和 <code>0x30</code></h3>
+<p>回头看第二章打印的地址：<code>0x2b0 → 0x2d0 → 0x2f0</code>，每次差 <code>0x20</code>。明明申请的是 5、10、15 字节，为什么占的是 32 字节？</p>
+<p>因为 <code>malloc</code> 不是按字节给的。glibc 在 x86-64 上：</p>
+<ul>
+<li><strong>chunk 以 16 字节为步长对齐</strong>（<code>max_align_t</code> 是 16，保证 <code>long double</code> 这类类型能对齐）；</li>
+<li><strong>最小 chunk 是 32 字节</strong>（其中 8 字节是 chunk 头，用户能用的只有 24 字节）。</li>
+</ul>
+<p>换算公式：</p>
+<pre tabindex="0"><code>chunk = max(32, (req + 8 + 15) &amp; ~15)
+可用  = chunk - 8
+</code></pre><p>对照表：</p>
+<table>
+  <thead>
+      <tr>
+          <th>申请大小 req</th>
+          <th>chunk 大小</th>
+          <th><code>malloc_usable_size()</code></th>
+      </tr>
+  </thead>
+  <tbody>
+      <tr>
+          <td>1 ~ 24</td>
+          <td>32（0x20）</td>
+          <td>24</td>
+      </tr>
+      <tr>
+          <td>25 ~ 40</td>
+          <td>48（0x30）</td>
+          <td>40</td>
+      </tr>
+      <tr>
+          <td>41 ~ 56</td>
+          <td>64（0x40）</td>
+          <td>56</td>
+      </tr>
+  </tbody>
+</table>
+<p>所以 <code>malloc(5)</code> 拿到 32 字节 chunk、<code>malloc(10)</code> 也是 32、<code>malloc(15)</code> 还是 32——三个地址正好差 <code>0x20</code>。</p>
+<blockquote>
+<p>笔记里写的&quot;分配 ≤32 字节实际分配 32 字节，&gt;32 字节按 48 字节递增&quot;是<strong>不准确的</strong>：步长是 16 字节（32 → 48 → 64 → 80），不是&quot;按 48 递增&quot;；而且 25 字节就已经进 48 那一档了，不是超过 32 才进。</p>
+<p>自己验证最直接：<code>malloc_usable_size(p)</code>（<code>&lt;malloc.h&gt;</code>），或者打 <code>p</code> 看相邻地址差。</p>
+</blockquote>
+<h3 id="72-那-1024-字节是谁分配的">7.2 那 1024 字节是谁分配的</h3>
+<p>打开检测跑一遍，你大概率会看到一个 <strong>1024 字节</strong>的残留文件，而且它的 <code>caller</code> 地址 <code>addr2line</code> 解不出来。</p>
+<p>不是你漏了 <code>free</code>——<strong>那是 stdio 的缓冲区</strong>。第一次用 <code>stdin</code>（<code>getchar</code> / <code>scanf</code> / <code>fgets</code>）时，glibc 会给它分配一块缓冲区，从终端读时大小正好是 1024 字节，进程退出才释放。</p>
+<p>这类&quot;<strong>一次性、常驻到进程结束</strong>&ldquo;的分配会被当成泄漏报出来。分辨办法：</p>
+<ul>
+<li>看大小：1024 / 4096 / 8192 这些整数，大概率是缓冲区；</li>
+<li>看调用地址：<code>addr2line</code> 解不出文件名的，来自 libc；</li>
+<li>绕开：调试时用 <code>fprintf(stderr, ...)</code> 输出，<code>stderr</code> 默认不带缓冲，不会触发这次分配。</li>
+</ul>
+<h3 id="73-地址复用">7.3 地址复用</h3>
+<p>文件名用的是地址，所以会有人问：<strong>同一个地址先后被分配两次，文件不会打架吗？</strong></p>
+<p>不会——因为<strong>释放时文件已经删了</strong>。地址被复用时，新分配会重新 <code>fopen(path, &quot;w&quot;)</code> 建一个同名文件，此时目录里本来就没有这个文件。整个机制自洽的前提就是&quot;释放即删&rdquo;。</p>
+<p>真正会出问题的是<strong>释放路径没走我们的 <code>free</code></strong>，文件删不掉，后面再分配到同一地址时被覆盖，前面那条记录就丢了。这属于下一章说的&quot;边界&quot;。</p>
+<hr>
+<h2 id="八边界这套东西抓不到什么">八、边界：这套东西抓不到什么</h2>
+<p>写得再仔细，也得说清楚它不覆盖什么。这部分往往比&quot;它能干什么&quot;更重要。</p>
+<h3 id="81-只-hook-了-malloc--free不够">8.1 只 hook 了 <code>malloc</code> / <code>free</code>，不够</h3>
+<p><code>calloc</code>、<code>realloc</code>、<code>posix_memalign</code>、<code>strdup</code>、<code>aligned_alloc</code>……这些都会产生需要释放的内存，但我们只拦了 <code>malloc</code>/<code>free</code>。后果是双向的：</p>
+<ul>
+<li><code>calloc</code> 出来的块没记录 → 泄漏了看不见（漏报）；</li>
+<li>它被 <code>free</code> 时走到我们的 <code>free</code>，<code>unlink</code> 找不到文件 → 报一条 &ldquo;untracked&rdquo;（误报）。</li>
+</ul>
+<p>补法是把这一族都 hook 上：</p>
+<div class="highlight"><pre tabindex="0" class="chroma"><code class="language-c" data-lang="c"><span class="line"><span class="cl"><span class="k">typedef</span> <span class="kt">void</span> <span class="o">*</span><span class="p">(</span><span class="o">*</span><span class="kt">calloc_t</span><span class="p">)(</span><span class="kt">size_t</span><span class="p">,</span> <span class="kt">size_t</span><span class="p">);</span>
+</span></span><span class="line"><span class="cl"><span class="k">typedef</span> <span class="kt">void</span> <span class="o">*</span><span class="p">(</span><span class="o">*</span><span class="kt">realloc_t</span><span class="p">)(</span><span class="kt">void</span> <span class="o">*</span><span class="p">,</span> <span class="kt">size_t</span><span class="p">);</span>
+</span></span><span class="line"><span class="cl">
+</span></span><span class="line"><span class="cl"><span class="k">static</span> <span class="kt">calloc_t</span>  <span class="n">real_calloc</span>  <span class="o">=</span> <span class="nb">NULL</span><span class="p">;</span>
+</span></span><span class="line"><span class="cl"><span class="k">static</span> <span class="kt">realloc_t</span> <span class="n">real_realloc</span> <span class="o">=</span> <span class="nb">NULL</span><span class="p">;</span>
+</span></span><span class="line"><span class="cl">
+</span></span><span class="line"><span class="cl"><span class="kt">void</span> <span class="o">*</span><span class="nf">calloc</span><span class="p">(</span><span class="kt">size_t</span> <span class="n">n</span><span class="p">,</span> <span class="kt">size_t</span> <span class="n">size</span><span class="p">)</span> <span class="p">{</span>
+</span></span><span class="line"><span class="cl">    <span class="k">if</span> <span class="p">(</span><span class="o">!</span><span class="n">real_calloc</span><span class="p">)</span> <span class="n">real_calloc</span> <span class="o">=</span> <span class="p">(</span><span class="kt">calloc_t</span><span class="p">)</span><span class="nf">dlsym</span><span class="p">(</span><span class="n">RTLD_NEXT</span><span class="p">,</span> <span class="s">&#34;calloc&#34;</span><span class="p">);</span>
+</span></span><span class="line"><span class="cl">    <span class="kt">void</span> <span class="o">*</span><span class="n">p</span> <span class="o">=</span> <span class="nf">real_calloc</span><span class="p">(</span><span class="n">n</span><span class="p">,</span> <span class="n">size</span><span class="p">);</span>
+</span></span><span class="line"><span class="cl">    <span class="k">if</span> <span class="p">(</span><span class="n">p</span> <span class="o">&amp;&amp;</span> <span class="o">!</span><span class="n">in_record</span><span class="p">)</span> <span class="p">{</span>
+</span></span><span class="line"><span class="cl">        <span class="n">in_record</span> <span class="o">=</span> <span class="mi">1</span><span class="p">;</span>
+</span></span><span class="line"><span class="cl">        <span class="nf">record_alloc</span><span class="p">(</span><span class="n">p</span><span class="p">,</span> <span class="n">n</span> <span class="o">*</span> <span class="n">size</span><span class="p">,</span> <span class="nf">__builtin_return_address</span><span class="p">(</span><span class="mi">0</span><span class="p">));</span>
+</span></span><span class="line"><span class="cl">        <span class="n">in_record</span> <span class="o">=</span> <span class="mi">0</span><span class="p">;</span>
+</span></span><span class="line"><span class="cl">    <span class="p">}</span>
+</span></span><span class="line"><span class="cl">    <span class="k">return</span> <span class="n">p</span><span class="p">;</span>
+</span></span><span class="line"><span class="cl"><span class="p">}</span>
+</span></span><span class="line"><span class="cl">
+</span></span><span class="line"><span class="cl"><span class="kt">void</span> <span class="o">*</span><span class="nf">realloc</span><span class="p">(</span><span class="kt">void</span> <span class="o">*</span><span class="n">old</span><span class="p">,</span> <span class="kt">size_t</span> <span class="n">size</span><span class="p">)</span> <span class="p">{</span>
+</span></span><span class="line"><span class="cl">    <span class="k">if</span> <span class="p">(</span><span class="o">!</span><span class="n">real_realloc</span><span class="p">)</span> <span class="n">real_realloc</span> <span class="o">=</span> <span class="p">(</span><span class="kt">realloc_t</span><span class="p">)</span><span class="nf">dlsym</span><span class="p">(</span><span class="n">RTLD_NEXT</span><span class="p">,</span> <span class="s">&#34;realloc&#34;</span><span class="p">);</span>
+</span></span><span class="line"><span class="cl">    <span class="k">if</span> <span class="p">(</span><span class="o">!</span><span class="n">in_record</span><span class="p">)</span> <span class="p">{</span>              <span class="cm">/* 先把旧地址的账销掉 */</span>
+</span></span><span class="line"><span class="cl">        <span class="n">in_record</span> <span class="o">=</span> <span class="mi">1</span><span class="p">;</span>
+</span></span><span class="line"><span class="cl">        <span class="nf">record_free</span><span class="p">(</span><span class="n">old</span><span class="p">);</span>
+</span></span><span class="line"><span class="cl">        <span class="n">in_record</span> <span class="o">=</span> <span class="mi">0</span><span class="p">;</span>
+</span></span><span class="line"><span class="cl">    <span class="p">}</span>
+</span></span><span class="line"><span class="cl">    <span class="kt">void</span> <span class="o">*</span><span class="n">p</span> <span class="o">=</span> <span class="nf">real_realloc</span><span class="p">(</span><span class="n">old</span><span class="p">,</span> <span class="n">size</span><span class="p">);</span>
+</span></span><span class="line"><span class="cl">    <span class="k">if</span> <span class="p">(</span><span class="n">p</span> <span class="o">&amp;&amp;</span> <span class="o">!</span><span class="n">in_record</span><span class="p">)</span> <span class="p">{</span>
+</span></span><span class="line"><span class="cl">        <span class="n">in_record</span> <span class="o">=</span> <span class="mi">1</span><span class="p">;</span>
+</span></span><span class="line"><span class="cl">        <span class="nf">record_alloc</span><span class="p">(</span><span class="n">p</span><span class="p">,</span> <span class="n">size</span><span class="p">,</span> <span class="nf">__builtin_return_address</span><span class="p">(</span><span class="mi">0</span><span class="p">));</span>
+</span></span><span class="line"><span class="cl">        <span class="n">in_record</span> <span class="o">=</span> <span class="mi">0</span><span class="p">;</span>
+</span></span><span class="line"><span class="cl">    <span class="p">}</span>
+</span></span><span class="line"><span class="cl">    <span class="k">return</span> <span class="n">p</span><span class="p">;</span>
+</span></span><span class="line"><span class="cl"><span class="p">}</span>
+</span></span></code></pre></div><p><code>realloc</code> 是最容易漏的一个：不 hook 它，<code>realloc</code> 内部把旧块释放掉、返回新地址，我们账本里还留着旧地址的记录 → <strong>必然误报一条泄漏</strong>。</p>
+<h3 id="82-第三方库没有--g">8.2 第三方库没有 <code>-g</code></h3>
+<table>
+  <thead>
+      <tr>
+          <th>情况</th>
+          <th>能否判断有泄漏</th>
+          <th>能否定位到行</th>
+      </tr>
+  </thead>
+  <tbody>
+      <tr>
+          <td>自己的代码，带 <code>-g</code></td>
+          <td>✅</td>
+          <td>✅</td>
+      </tr>
+      <tr>
+          <td>自己的代码，没带 <code>-g</code></td>
+          <td>✅</td>
+          <td>❌（只有地址）</td>
+      </tr>
+      <tr>
+          <td>第三方库（release 版 <code>.so</code>）</td>
+          <td>✅</td>
+          <td>❌</td>
+      </tr>
+  </tbody>
+</table>
+<p>所以线上排查的标准姿势是：<strong>先确认&quot;漏了&quot;，再按调用地址判断是不是自己的代码</strong>。如果泄漏来自 <code>libevent</code>，你只能升级库或者绕开那条路径，因为行号根本不存在。</p>
+<h3 id="83-性能与适用范围">8.3 性能与适用范围</h3>
+<ul>
+<li>每次分配一次 <code>fopen</code>+<code>fprintf</code>+<code>fclose</code>，比 <code>malloc</code> 本身慢几个数量级——<strong>只适合临时开</strong>；</li>
+<li>单线程下用全局 <code>enable</code> 没问题，多线程必须换成 <code>__thread</code> 或加锁；</li>
+<li>目录里文件数暴涨会拖慢文件系统，跑完记得清；</li>
+<li>它检测的是&quot;分配/释放不配对&quot;，<strong>检测不到越界写、use-after-free</strong>——那是另一个维度的问题（ASan 的地盘）。</li>
+</ul>
+<hr>
+<h2 id="九工业界怎么做">九、工业界怎么做</h2>
+<p>我们这套东西是个&quot;能用的轮子&quot;，真到生产上会用现成工具。对照着看能理解它们各自的取舍：</p>
+<table>
+  <thead>
+      <tr>
+          <th>工具</th>
+          <th>原理</th>
+          <th>定位到行</th>
+          <th>开销</th>
+          <th>适用场景</th>
+      </tr>
+  </thead>
+  <tbody>
+      <tr>
+          <td><strong>valgrind memcheck</strong></td>
+          <td>动态二进制插桩（模拟 CPU 执行）</td>
+          <td>✅ 带 <code>-g</code></td>
+          <td>10~30×</td>
+          <td>开发期、单测</td>
+      </tr>
+      <tr>
+          <td><strong>ASan + LSan</strong></td>
+          <td>编译期插桩（影子内存 + 退出时扫描）</td>
+          <td>✅</td>
+          <td>2~5×</td>
+          <td>CI / 测试环境</td>
+      </tr>
+      <tr>
+          <td><strong>heaptrack</strong></td>
+          <td><code>LD_PRELOAD</code> 拦截 + 调用栈回溯</td>
+          <td>✅ 火焰图</td>
+          <td>中等</td>
+          <td>分析分配热点</td>
+      </tr>
+      <tr>
+          <td><strong>mtrace</strong>（glibc 自带）</td>
+          <td><code>mtrace()</code> 打开内置的 malloc/free 钩子</td>
+          <td>✅ 调用点</td>
+          <td>低</td>
+          <td>快速排查</td>
+      </tr>
+      <tr>
+          <td><strong>jemalloc profiling</strong></td>
+          <td>分配器内建采样</td>
+          <td>调用栈</td>
+          <td>低（采样）</td>
+          <td>线上常开</td>
+      </tr>
+      <tr>
+          <td><strong>本文组件</strong></td>
+          <td>宏 / <code>dlsym</code> + 文件记录</td>
+          <td>宏版 ✅ / hook 版靠 <code>addr2line</code></td>
+          <td>低</td>
+          <td>线上临时开启</td>
+      </tr>
+  </tbody>
+</table>
+<p>几个值得知道的点：</p>
+<ul>
+<li><strong>ASan 的 LeakSanitizer</strong> 是最接近我们这套思路的工业实现：程序退出时扫描一遍&quot;已分配未释放&quot;的块，输出调用栈。只不过它的&quot;账本&quot;在内存里，而且靠编译器插桩，不依赖 <code>malloc</code> 被拦截。</li>
+<li><strong><code>mtrace</code></strong> 几乎就是我们第二章的思路：<code>#include &lt;mcheck.h&gt;</code>，<code>mtrace()</code> 一开，glibc 自己帮你记分配/释放，退出时把没配对的写到文件里。<strong>如果你只是想快速看一眼，用 <code>mtrace</code> 比自己写快得多</strong>——手写组件的价值在于理解机制，以及在 <code>mtrace</code> 不适用的场景（比如要自定义开关、要文件级记录）能改。</li>
+<li><strong><code>LD_PRELOAD</code> 是 hook 方案的免改代码用法</strong>：</li>
+</ul>
+<div class="highlight"><pre tabindex="0" class="chroma"><code class="language-bash" data-lang="bash"><span class="line"><span class="cl">gcc -shared -fPIC -o memhook.so memleak.c -ldl
+</span></span><span class="line"><span class="cl"><span class="nv">LD_PRELOAD</span><span class="o">=</span>./memhook.so ./your_program
+</span></span></code></pre></div><p>不用重新编译业务程序，把 <code>.so</code> 一挂，所有 <code>malloc</code> 就都走你的了。这也是 heaptrack 这类工具的原理。</p>
+<ul>
+<li><strong>BPF</strong>：可以在 libc 的 <code>malloc</code> 符号上挂 <code>uprobe</code>，把分配事件送到用户态聚合，开销比文件方案低得多，适合长期观测（需要内核支持）。</li>
+</ul>
+<hr>
+<h2 id="十踩坑清单">十、踩坑清单</h2>
+<p>按痛苦程度排序：</p>
+<ol>
+<li><strong><code>free(NULL)</code> 没挡</strong>：<code>snprintf</code> 拼出 <code>(nil).mem</code>，<code>unlink</code> 失败，满屏 &ldquo;double free&rdquo; 假警报。</li>
+<li><strong><code>realloc</code> 没 hook</strong>：旧地址的记录没销，必报一条假泄漏。</li>
+<li><strong>递归套娃</strong>：<code>fprintf</code> 里再调 <code>malloc</code>，栈溢出或者死循环。必须用 <code>in_record</code> 挡住。</li>
+<li><strong><code>in_record</code> 用了全局变量</strong>：多线程下互相屏蔽记录，漏报。</li>
+<li><strong>忘了 <code>_GNU_SOURCE</code></strong>：<code>RTLD_NEXT</code> 未定义。注意是 <code>_GNU_SOURCE</code>，<strong>前面有下划线</strong>。</li>
+<li><strong>忘了 <code>dlfcn.h</code></strong>：<code>dlsym</code> 隐式声明返回 <code>int</code>，指针截断，运行时段错误。</li>
+<li><strong>懒初始化 + <code>dlsym</code> 重入</strong>：第一次 <code>malloc</code> 里调 <code>dlsym</code>，<code>dlsym</code> 又调 <code>malloc</code>，<code>real_malloc</code> 还是 <code>NULL</code> → 空指针崩溃。用 <code>constructor</code> 提前解析。</li>
+<li><strong><code>#define malloc</code> 放在函数前面</strong>：<code>nMalloc</code> 里的 <code>malloc</code> 被展开成自己 → 无限递归。用 <code>(malloc)(size)</code> 加括号。</li>
+<li><strong>忘了 <code>-g</code></strong>：<code>addr2line</code> 全是 <code>??:0</code>，前面白干。</li>
+<li><strong><code>__builtin_return_address(0)</code> 写错位置</strong>：写在 <code>record_alloc</code> 里拿到的是 <code>malloc</code> 的返回地址，不是业务代码的。必须写在 <code>malloc</code> 函数体里。</li>
+<li><strong>开了 <code>-O2</code></strong>：行号飘、<code>__builtin_return_address(1)</code> 取不准。</li>
+<li><strong>把 1024 字节的 stdio 缓冲当成泄漏</strong>：看大小、看调用地址，或者调试时改用 <code>fprintf(stderr, ...)</code>。</li>
+<li><strong><code>./mem</code> 目录不存在</strong>：<code>fopen</code> 全失败，账本一片空白，误以为&quot;没有泄漏&quot;。记得 <code>mkdir</code>。</li>
+<li><strong>忘了 <code>-ldl</code></strong>：<code>undefined reference to 'dlsym'</code>（glibc 2.34 之前）。</li>
+</ol>
+<hr>
+<h2 id="小结">小结</h2>
+<p>从第一版的 printf，到最后的 hook + <code>addr2line</code>，这个组件的演进其实是<strong>三次视角的切换</strong>：</p>
+<ul>
+<li><strong>宏替换</strong>：把&quot;分配/释放&quot;变成&quot;我能看见的两次调用&quot;——换来 <code>__FILE__</code>/<code>__LINE__</code>，代价是只能单文件；</li>
+<li><strong>文件系统</strong>：把&quot;记账&quot;从日志里搬到磁盘上——判定从&quot;比对&quot;变成&quot;看目录&quot;，<code>unlink</code> 就是销账；</li>
+<li><strong><code>dlsym</code> hook</strong>：把&quot;拦截&quot;从编译期挪到链接期——换来第三方库的覆盖，代价是拿不到行号，要靠返回地址 + <code>addr2line</code> 反查。</li>
+</ul>
+<p>真正值得带走的是三个判断：</p>
+<ul>
+<li><strong>检测的本质是&quot;配对&quot;</strong>：分配和释放能不能一一对应，对不上的就是泄漏。至于用什么记（日志、文件、哈希表），只是实现选择。</li>
+<li><strong>宏和 hook 是互补的，不是替代的</strong>：要行号用宏，要覆盖面用 hook；线上临时排查靠开关，长期治理靠 ASan / valgrind 这类工具。</li>
+<li><strong>开关是设计的一部分，不是补丁</strong>：默认关、能热更新、开了只跑 10 分钟——没有这个开关，这东西永远进不了线上。</li>
+</ul>
+<p>写完这个组件再看 valgrind 的报告，那些 <code>definitely lost / indirectly lost</code> 就不再是黑盒了——你只是把它的活手动干了一遍。</p>
+</article>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </main>
+</div>
+<script type="application/javascript" src='https://foolwei-code.github.io/js/toc.js'></script>
+<link rel="stylesheet" href='https://foolwei-code.github.io/css/toc.css' />
+
+  
+<div id="gitalk-container" class="gitalk-container"></div>
+<link rel="stylesheet" href='https://foolwei-code.github.io/css/gitalk.css'>
+<script src='https://foolwei-code.github.io/js/gitalk.min.js'></script>
+<script>
+  const gitalk = new Gitalk({
+    clientID: 'Ov23lizw2fjqfY43cIRI',
+    clientSecret: 'b3f538832e3306c84cd3dd5aa1275c4bb8488120',
+    repo: 'foolwei-code.github.io',
+    owner: 'foolwei-code',
+    admin: ['foolwei-code'],
+    id: eval("location.pathname"), 
+    distractionFreeMode: false 
+  });
+  (function() {
+    gitalk.render('gitalk-container');
+  })();
+</script>
+
+</div>
+
+  <div class="footer container-xl width-full p-responsive">
+  <div
+    class="position-relative d-flex flex-row-reverse flex-lg-row flex-wrap flex-lg-nowrap flex-justify-center flex-lg-justify-between flex-sm-items-center pt-6 pb-2 mt-6 f6 text-gray border-top border-gray-light ">
+    <a aria-label="Homepage" title="GitHub" class="footer-octicon d-none d-lg-block mr-lg-4" href="https://foolwei-code.github.io/">
+      <svg height="24" class="octicon octicon-mark-github" viewBox="0 0 16 16" version="1.1" width="24">
+        <path fill-rule="evenodd"
+          d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.013 8.013 0 0016 8c0-4.42-3.58-8-8-8z">
+        </path>
+      </svg>
+    </a>
+    <ul class="list-style-none d-flex flex-wrap col-12 flex-justify-center flex-lg-justify-between mb-2 mb-lg-0">
+      
+      <li class="mr-3 mr-lg-0">Theme by <a href='https://github.com/MeiK2333/github-style'>github-style</a></li>
+      
+      <li class="mr-3 mr-lg-0">GitHub and the Invertocat logo are trademarks of <a href="https://github.com/">GitHub, Inc.</a></li>
+    </ul>
+  </div>
+  <div class="d-flex flex-justify-center pb-6">
+    <span class="f6 text-gray-light"></span>
+  </div>
+
+
+</div>
+
+</body>
+
+<script type="application/javascript" src="https://foolwei-code.github.io/js/github-style.js"></script>
+
+
+
+
+
+<script src="https://cdn.jsdelivr.net/npm/fuse.js/dist/fuse.min.js"></script>
+<script type="application/javascript" src='https://foolwei-code.github.io/js/search.js'></script>
+
+
+
+</html>

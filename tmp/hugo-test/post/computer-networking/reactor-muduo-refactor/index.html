@@ -1,0 +1,998 @@
+<!DOCTYPE html>
+<html lang="zh-cn">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width">
+    <script type="application/javascript" src='https://foolwei-code.github.io/js/theme-mode.js'></script>
+    <link rel="stylesheet" href='https://foolwei-code.github.io/css/frameworks.min.css' />
+    <link rel="stylesheet" href='https://foolwei-code.github.io/css/github.min.css' />
+    <link rel="stylesheet" href='https://foolwei-code.github.io/css/github-style.css' />
+    <link rel="stylesheet" href='https://foolwei-code.github.io/css/light.css' />
+    <link rel="stylesheet" href='https://foolwei-code.github.io/css/dark.css' />
+    <link rel="stylesheet" href='https://foolwei-code.github.io/css/syntax.css' />
+    <title>Reactor 模式（三）：muduo 风格重构与三种模型对比 - Konger&#39;s blog</title>
+    
+    <link rel="icon" type="image/x-icon" href='https://foolwei-code.github.io/images/favicon.ico'>
+    
+    <meta name="theme-color" content="#1e2327">
+
+    <link rel="stylesheet" href="https://foolwei-code.github.io/css/custom.css">
+    <script type="text/javascript" src="https://foolwei-code.github.io/js/custom.js"></script>
+    
+
+    
+    <meta
+  name="description"
+  content="Reactor2 能跑，但 worker 和队列靠全局数组下标对齐，状态散在各处。Reactor3 把 epoll_fd、eventfd、线程 id、锁和 pending 队列全部收进一个 sub_reactor_t，并让主线程只做「入队 &#43; 按门铃」。再用对比表收束三种 Reactor 模型，把三份代码修过的问题整理成一份踩坑清单"
+/>
+<meta
+  name="keywords"
+  content='blog, google analytics'
+/>
+<meta name="robots" content="noodp" />
+<link rel="canonical" href="https://foolwei-code.github.io/post/computer-networking/reactor-muduo-refactor/" />
+
+
+<meta name="twitter:card" content="summary" />
+<meta
+  name="twitter:title"
+  content="Reactor 模式（三）：muduo 风格重构与三种模型对比 - Konger&#39;s blog"
+/>
+<meta
+  name="twitter:description"
+  content="Reactor2 能跑，但 worker 和队列靠全局数组下标对齐，状态散在各处。Reactor3 把 epoll_fd、eventfd、线程 id、锁和 pending 队列全部收进一个 sub_reactor_t，并让主线程只做「入队 &#43; 按门铃」。再用对比表收束三种 Reactor 模型，把三份代码修过的问题整理成一份踩坑清单"
+/>
+<meta name="twitter:site" content="https://foolwei-code.github.io/" />
+<meta name="twitter:creator" content="" />
+<meta
+  name="twitter:image"
+  content="https://foolwei-code.github.io/"
+/>
+
+
+<meta
+  property="og:type"
+  content="article"
+/>
+<meta
+  property="og:title"
+  content="Reactor 模式（三）：muduo 风格重构与三种模型对比 - Konger&#39;s blog"
+/>
+<meta
+  property="og:description"
+  content="Reactor2 能跑，但 worker 和队列靠全局数组下标对齐，状态散在各处。Reactor3 把 epoll_fd、eventfd、线程 id、锁和 pending 队列全部收进一个 sub_reactor_t，并让主线程只做「入队 &#43; 按门铃」。再用对比表收束三种 Reactor 模型，把三份代码修过的问题整理成一份踩坑清单"
+/>
+<meta property="og:url" content="https://foolwei-code.github.io/post/computer-networking/reactor-muduo-refactor/" />
+<meta property="og:site_name" content="Reactor 模式（三）：muduo 风格重构与三种模型对比" />
+<meta
+  property="og:image"
+  content="https://foolwei-code.github.io/"
+/>
+<meta property="og:image:width" content="2048" />
+<meta property="og:image:height" content="1024" />
+
+<meta property="article:published_time" content="2026-12-15 20:30:00 &#43;0800 CST" />
+
+
+
+
+
+
+
+
+</head>
+
+
+<body>
+  <div style="position: relative">
+  <header class="Header js-details-container Details px-3 px-md-4 px-lg-5 flex-wrap flex-md-nowrap open Details--on">
+    <div class="Header-item mobile-none" style="margin-top: -4px; margin-bottom: -4px;">
+      <a class="Header-link" href="https://foolwei-code.github.io/">
+        <img class="octicon" height="32" width="32" src="/images/page.png">
+      </a>
+    </div>
+    <div class="Header-item d-md-none">
+      <button class="Header-link btn-link js-details-target" type="button"
+        onclick="document.querySelector('#header-search').style.display = document.querySelector('#header-search').style.display == 'none'? 'block': 'none'">
+        <svg height="24" class="octicon octicon-three-bars" viewBox="0 0 16 16" version="1.1" width="24">
+          <path fill-rule="evenodd" d="M1 2.75A.75.75 0 011.75 2h12.5a.75.75 0 110 1.5H1.75A.75.75 0 011 2.75zm0 5A.75.75 0 011.75 7h12.5a.75.75 0 110 1.5H1.75A.75.75 0 011 7.75zM1.75 12a.75.75 0 100 1.5h12.5a.75.75 0 100-1.5H1.75z">
+          </path>
+        </svg>
+      </button>
+    </div>
+    <div style="display: none;" id="header-search"
+      class="Header-item Header-item--full flex-column flex-md-row width-full flex-order-2 flex-md-order-none mr-0 mr-md-3 mt-3 mt-md-0 Details-content--hidden-not-important d-md-flex">
+      <div
+        class="Header-search header-search flex-auto js-site-search position-relative flex-self-stretch flex-md-self-auto mb-3 mb-md-0 mr-0 mr-md-3 scoped-search site-scoped-search js-jump-to">
+        <div class="position-relative">
+          
+          <form target="_blank" id="search-form" action="" accept-charset="UTF-8" method="get"
+            autocomplete="off">
+            <label
+              class="Header-search-label form-control input-sm header-search-wrapper p-0 js-chromeless-input-container header-search-wrapper-jump-to position-relative d-flex flex-justify-between flex-items-center">
+              <input type="text"
+                class="Header-search-input form-control input-sm header-search-input jump-to-field js-jump-to-field js-site-search-focus js-site-search-field is-clearable"
+                name="q" value="" placeholder="Search" autocomplete="off">
+            </label>
+          </form>
+          
+        </div>
+      </div>
+    </div>
+
+    <div class="Header-item Header-item--full flex-justify-center d-md-none position-relative">
+      <a class="Header-link " href="https://foolwei-code.github.io/">
+        <img class="octicon octicon-mark-github v-align-middle" height="32" width="32" src="/images/page.png">
+      </a>
+    </div>
+    <div class="Header-item" style="margin-right: 0;">
+      <a href="javascript:void(0)" class="Header-link no-select" onclick="switchTheme()">
+        <svg style="fill: var(--color-profile-color-modes-toggle-moon);" class="no-select" viewBox="0 0 16 16"
+          version="1.1" width="16" height="16">
+          <path fill-rule="evenodd" clip-rule="evenodd"
+            d="M4.52208 7.71754C7.5782 7.71754 10.0557 5.24006 10.0557 2.18394C10.0557 1.93498 10.0392 1.68986 10.0074 1.44961C9.95801 1.07727 10.3495 0.771159 10.6474 0.99992C12.1153 2.12716 13.0615 3.89999 13.0615 5.89383C13.0615 9.29958 10.3006 12.0605 6.89485 12.0605C3.95334 12.0605 1.49286 10.001 0.876728 7.24527C0.794841 6.87902 1.23668 6.65289 1.55321 6.85451C2.41106 7.40095 3.4296 7.71754 4.52208 7.71754Z">
+          </path>
+        </svg>
+      </a>
+    </div>
+  </header>
+</div>
+
+  <div id="search-result" class="container-lg px-3 new-discussion-timeline" style="display: none;">
+</div>
+
+  
+<div class="application-main">
+  <div>
+  <main>
+    <div class="gisthead pagehead bg-gray-light pb-0 pt-3 mb-4">
+      <div class="px-0">
+        <div class="mb-3 d-flex px-3 px-md-3 px-lg-5">
+          <div class="flex-auto min-width-0 width-fit mr-3">
+            <div class="d-flex">
+              <div class="d-none d-md-block">
+                <a class="avatar mr-2 flex-shrink-0" href="https://foolwei-code.github.io/">
+                  <img class=" avatar-user"
+                    src="/images/avatar.png"
+                    width="32" height="32"></a>
+              </div>
+              <div class="d-flex flex-column">
+                <h1 class="break-word f3 text-normal mb-md-0 mb-1">
+                  <span class="author">
+                    <a href="https://foolwei-code.github.io/">Konger</a>
+                  </span>
+                  <span class="path-divider">/</span>
+                  <strong class="css-truncate css-truncate-target mr-1" style="max-width: 410px">
+                    <a href="https://foolwei-code.github.io/post/computer-networking/reactor-muduo-refactor/">Reactor 模式（三）：muduo 风格重构与三种模型对比</a>
+                  </strong>
+                </h1>
+                <div class="note m-0">
+                  Created <relative-time datetime="Tue, 15 Dec 2026 20:30:00 &#43;0800"
+                    class="no-wrap">
+                    Tue, 15 Dec 2026 20:30:00 &#43;0800</relative-time>
+
+                  
+                  <span class="file-info-divider"></span>
+                  Modified <relative-time datetime="Tue, 15 Dec 2026 20:33:08 &#43;0800"
+                    class="no-wrap">
+                    Tue, 15 Dec 2026 20:33:08 &#43;0800</relative-time>
+                  
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <div class="container-lg px-3 new-discussion-timeline">
+      <div class="repository-content gist-content">
+        <div>
+          <div class="js-gist-file-update-container js-task-list-container file-box">
+            <div id="file-pytest" class="file my-2">
+              <div id="post-header" class="file-header d-flex flex-md-items-center flex-items-start sticky-header" style="z-index: 2">
+                <div class="file-info d-flex flex-md-items-center flex-items-start flex-order-1 flex-auto">
+                  <div class="text-mono f6 flex-auto pr-3 flex-order-2 flex-md-order-1 mt-2 mt-md-0">
+                    
+                    <summary id="toc-toggle" onclick="clickToc()" class="btn btn-octicon m-0 mr-2 p-2">
+                      <svg aria-hidden="true" viewBox="0 0 16 16" height="16" width="16" class="octicon octicon-list-unordered">
+                        <path fill-rule="evenodd" d="M2 4a1 1 0 100-2 1 1 0 000 2zm3.75-1.5a.75.75 0 000 1.5h8.5a.75.75 0 000-1.5h-8.5zm0 5a.75.75 0 000 1.5h8.5a.75.75 0 000-1.5h-8.5zm0 5a.75.75 0 000 1.5h8.5a.75.75 0 000-1.5h-8.5zM3 8a1 1 0 11-2 0 1 1 0 012 0zm-1 6a1 1 0 100-2 1 1 0 000 2z"></path>
+                      </svg>
+                    </summary>
+                    <details-menu class="SelectMenu" id="toc-details" style="display: none;">
+                      <div class="SelectMenu-modal rounded-3 mt-1" style="max-height: 340px;">
+                        <div class="SelectMenu-list SelectMenu-list--borderless p-2" style="overscroll-behavior: contain;" id="toc-list">
+                        </div>
+                      </div>
+                    </details-menu>
+                      5223 Words
+                    
+
+                  </div>
+                  <div class="file-actions flex-order-2 pt-0">
+                    
+                  </div>
+                </div>
+              </div>
+
+
+              <div class="Box-body px-5 pb-5" style="z-index: 1">
+                <article class="markdown-body entry-content container-lg"><h2 id="reactor2-哪里别扭">Reactor2 哪里别扭</h2>
+<p>Reactor2 跑起来没问题，但读代码时总觉得「状态没归位」：</p>
+<ul>
+<li><code>g_workers[4]</code> 和 <code>g_task_queues[4]</code> 是两个平行的全局数组，全靠下标 <code>i</code> 对齐；<code>worker_thread</code> 拿到 <code>worker</code> 指针，还要 <code>worker-&gt;id</code> 去找 <code>g_task_queues[worker-&gt;id]</code>。</li>
+<li>队列的 <code>push</code>/<code>pop</code> 是独立函数，锁在函数里；worker 想「一次取完」还得自己写循环。</li>
+<li><code>connection_t</code> 里还留着 <code>is_listening</code> 和 <code>accept_cb</code>，对 worker 连接来说永远是 0 / NULL——是给主线程的连接用的，却让每个 worker 连接也背着一个永远用不到的回调字段。</li>
+<li>主线程和 worker 用同一套 <code>read_callback</code>，靠 <code>is_listening</code> 分支区分；模型 ② 如果也加进来，这个分支会更乱。</li>
+</ul>
+<p>一句话：<strong>一个 Sub Reactor 的概念被拆成了好几个全局变量。</strong></p>
+<h2 id="reactor3把散落的部件收进-sub_reactor_t">Reactor3：把散落的部件收进 sub_reactor_t</h2>
+<p><img src="https://cdn.jsdelivr.net/gh/foolwei-code/pictureBed@main/images/20261215202627490.png" alt=""></p>
+<p><code>Reactor3.c</code> 定义了一个自包含的结构体：</p>
+<div class="highlight"><pre tabindex="0" class="chroma"><code class="language-c" data-lang="c"><span class="line"><span class="cl"><span class="k">struct</span> <span class="n">sub_reactor</span> <span class="p">{</span>
+</span></span><span class="line"><span class="cl">  <span class="kt">int</span> <span class="n">id</span><span class="p">;</span>
+</span></span><span class="line"><span class="cl">  <span class="kt">int</span> <span class="n">epoll_fd</span><span class="p">;</span>
+</span></span><span class="line"><span class="cl">  <span class="kt">int</span> <span class="n">wakeup_fd</span><span class="p">;</span>                     <span class="cm">/* eventfd，主线程投递新 fd 时唤醒 */</span>
+</span></span><span class="line"><span class="cl">  <span class="kt">pthread_t</span> <span class="n">tid</span><span class="p">;</span>
+</span></span><span class="line"><span class="cl">  <span class="kt">pthread_mutex_t</span> <span class="n">mutex</span><span class="p">;</span>             <span class="cm">/* 保护 pending_fds 队列 */</span>
+</span></span><span class="line"><span class="cl">  <span class="kt">int</span> <span class="n">pending_fds</span><span class="p">[</span><span class="n">TASK_QUEUE_SIZE</span><span class="p">];</span>  <span class="cm">/* 环形队列 */</span>
+</span></span><span class="line"><span class="cl">  <span class="kt">int</span> <span class="n">pending_head</span><span class="p">,</span> <span class="n">pending_tail</span><span class="p">,</span> <span class="n">pending_count</span><span class="p">;</span>
+</span></span><span class="line"><span class="cl"><span class="p">};</span>
+</span></span></code></pre></div><p>一个 <code>sub_reactor_t</code> 就是一个 Sub Reactor 的全部状态：自己的 epoll、自己的门铃、自己的线程、自己的锁和队列。<code>g_sub_reactors[SUB_REACTOR_COUNT]</code> 就是线程池。</p>
+<h3 id="和-reactor2-的四处不同">和 Reactor2 的四处不同</h3>
+<table>
+  <thead>
+      <tr>
+          <th>对比项</th>
+          <th>Reactor2</th>
+          <th>Reactor3</th>
+      </tr>
+  </thead>
+  <tbody>
+      <tr>
+          <td>状态组织</td>
+          <td><code>g_workers[]</code> + <code>g_task_queues[]</code> 两个全局数组按下标对齐</td>
+          <td><code>sub_reactor_t</code> 一个结构体自包含</td>
+      </tr>
+      <tr>
+          <td>任务队列</td>
+          <td>独立 <code>task_queue_t</code> 数组，push/pop 各自加锁</td>
+          <td>内嵌在 <code>sub_reactor_t</code> 里的 <code>pending_fds[]</code>，锁也在对象里</td>
+      </tr>
+      <tr>
+          <td>出队与注册</td>
+          <td>worker 先循环 <code>pop</code>，每次 pop 加一次锁</td>
+          <td>循环内「加锁取一个 → 解锁 → 建连接 / 注册 epoll → 再加锁」</td>
+      </tr>
+      <tr>
+          <td>分发方式</td>
+          <td>共用 <code>read_callback</code> + <code>is_listening</code> 判断</td>
+          <td>主线程 <code>main_read_cb</code>、worker <code>read_callback</code> 各管各的，连接不再需要 <code>is_listening</code></td>
+      </tr>
+      <tr>
+          <td>wakeup 标识</td>
+          <td>栈上 <code>connection_t notify_conn</code>，<code>fd = -1</code></td>
+          <td>堆上 <code>connection_new(-1, r)</code>，同样 <code>fd = -1</code>，每个 reactor 一次、不释放</td>
+      </tr>
+  </tbody>
+</table>
+<p>其中第三点值得展开。Reactor3 的 <code>sub_reactor_handle_pending</code> 是这样做的（省略了 <code>connection_new</code> / <code>epoll_add</code> 的细节）：</p>
+<div class="highlight"><pre tabindex="0" class="chroma"><code class="language-c" data-lang="c"><span class="line"><span class="cl"><span class="nf">pthread_mutex_lock</span><span class="p">(</span><span class="o">&amp;</span><span class="n">r</span><span class="o">-&gt;</span><span class="n">mutex</span><span class="p">);</span>
+</span></span><span class="line"><span class="cl"><span class="k">while</span> <span class="p">(</span><span class="n">r</span><span class="o">-&gt;</span><span class="n">pending_count</span> <span class="o">&gt;</span> <span class="mi">0</span><span class="p">)</span> <span class="p">{</span>
+</span></span><span class="line"><span class="cl">  <span class="kt">int</span> <span class="n">new_fd</span> <span class="o">=</span> <span class="n">r</span><span class="o">-&gt;</span><span class="n">pending_fds</span><span class="p">[</span><span class="n">r</span><span class="o">-&gt;</span><span class="n">pending_head</span><span class="p">];</span>
+</span></span><span class="line"><span class="cl">  <span class="n">r</span><span class="o">-&gt;</span><span class="n">pending_head</span> <span class="o">=</span> <span class="p">(</span><span class="n">r</span><span class="o">-&gt;</span><span class="n">pending_head</span> <span class="o">+</span> <span class="mi">1</span><span class="p">)</span> <span class="o">%</span> <span class="n">TASK_QUEUE_SIZE</span><span class="p">;</span>
+</span></span><span class="line"><span class="cl">  <span class="n">r</span><span class="o">-&gt;</span><span class="n">pending_count</span><span class="o">--</span><span class="p">;</span>
+</span></span><span class="line"><span class="cl">  <span class="nf">pthread_mutex_unlock</span><span class="p">(</span><span class="o">&amp;</span><span class="n">r</span><span class="o">-&gt;</span><span class="n">mutex</span><span class="p">);</span>   <span class="cm">/* 拿完就放锁，别让主线程等 */</span>
+</span></span><span class="line"><span class="cl">
+</span></span><span class="line"><span class="cl">  <span class="cm">/* connection_new + epoll_add，不持锁 */</span>
+</span></span><span class="line"><span class="cl">  <span class="p">...</span>
+</span></span><span class="line"><span class="cl">
+</span></span><span class="line"><span class="cl">  <span class="nf">pthread_mutex_lock</span><span class="p">(</span><span class="o">&amp;</span><span class="n">r</span><span class="o">-&gt;</span><span class="n">mutex</span><span class="p">);</span>
+</span></span><span class="line"><span class="cl"><span class="p">}</span>
+</span></span><span class="line"><span class="cl"><span class="nf">pthread_mutex_unlock</span><span class="p">(</span><span class="o">&amp;</span><span class="n">r</span><span class="o">-&gt;</span><span class="n">mutex</span><span class="p">);</span>
+</span></span></code></pre></div><p><strong>取一个、放锁、干活、再拿锁。</strong> <code>connection_new</code> 是 <code>calloc</code>，<code>epoll_add</code> 是系统调用，这些都不需要主线程陪着等；主线程在这期间可以继续往队列里塞新连接。锁的临界区只剩「读一个下标、改两个整数」。</p>
+<p>还有一个小细节：Reactor2 的 <code>notify_conn</code> 放在 worker 线程的栈上，只要线程不死就有效；Reactor3 改用 <code>connection_new(-1, r)</code> 在堆上分配一个 <code>connection_t</code>，同样设 <code>fd = -1</code> 作为 wakeup 哨兵，和普通连接走完全一样的 <code>data.ptr</code> 路径，事件循环里只用一句 <code>if (conn-&gt;fd == -1)</code> 分流。这个对象每个 reactor 只分配一次、故意不释放。</p>
+<p>主 Reactor 这边也变干净了：没有 <code>is_listening</code>，没有 <code>accept_cb</code>，监听连接的回调直接就是 <code>main_read_cb</code>：</p>
+<div class="highlight"><pre tabindex="0" class="chroma"><code class="language-c" data-lang="c"><span class="line"><span class="cl"><span class="n">g_listen_conn</span> <span class="o">=</span> <span class="nf">connection_new</span><span class="p">(</span><span class="n">server_fd</span><span class="p">,</span> <span class="nb">NULL</span><span class="p">);</span>
+</span></span><span class="line"><span class="cl"><span class="n">g_listen_conn</span><span class="o">-&gt;</span><span class="n">read_cb</span> <span class="o">=</span> <span class="n">main_read_cb</span><span class="p">;</span>
+</span></span><span class="line"><span class="cl"><span class="nf">epoll_add</span><span class="p">(</span><span class="n">main_epoll_fd</span><span class="p">,</span> <span class="n">server_fd</span><span class="p">,</span> <span class="n">EPOLLIN</span><span class="p">,</span> <span class="n">g_listen_conn</span><span class="p">);</span>
+</span></span></code></pre></div><p><strong>「哪个线程的 epoll 上注册的，就调哪个回调」</strong>——分发不再靠标志位判断，而是由注册时绑定的回调决定。</p>
+<h2 id="完整代码">完整代码</h2>
+<p>修正后的 <code>Reactor3.c</code>。修正点：<code>connection_new</code> 失败时的空指针检查、<code>EINTR</code>、<code>write_offset</code>、<code>else if</code> + <code>EPOLLERR|EPOLLHUP</code>、<code>epoll_add</code> 返回值检查等。</p>
+<div class="highlight"><pre tabindex="0" class="chroma"><code class="language-c" data-lang="c"><span class="line"><span class="cl"><span class="cm">/*
+</span></span></span><span class="line"><span class="cl"><span class="cm"> * 主从 Reactor 多线程模型（Reactor2 的重构版，muduo 风格简化版）
+</span></span></span><span class="line"><span class="cl"><span class="cm"> *  - Main Reactor : 主线程，仅 accept，将 client_fd 投递给某个 sub reactor
+</span></span></span><span class="line"><span class="cl"><span class="cm"> *  - Sub Reactors : SUB_REACTOR_COUNT 个线程，各自 epoll，处理已连接 socket 的 IO
+</span></span></span><span class="line"><span class="cl"><span class="cm"> *  - 每个 sub reactor 自带任务队列 + eventfd，主线程只负责入队和按门铃
+</span></span></span><span class="line"><span class="cl"><span class="cm"> */</span>
+</span></span><span class="line"><span class="cl"><span class="cp">#include</span> <span class="cpf">&lt;arpa/inet.h&gt;</span><span class="cp">
+</span></span></span><span class="line"><span class="cl"><span class="cp">#include</span> <span class="cpf">&lt;errno.h&gt;</span><span class="cp">
+</span></span></span><span class="line"><span class="cl"><span class="cp">#include</span> <span class="cpf">&lt;fcntl.h&gt;</span><span class="cp">
+</span></span></span><span class="line"><span class="cl"><span class="cp">#include</span> <span class="cpf">&lt;pthread.h&gt;</span><span class="cp">
+</span></span></span><span class="line"><span class="cl"><span class="cp">#include</span> <span class="cpf">&lt;stdint.h&gt;</span><span class="cp">
+</span></span></span><span class="line"><span class="cl"><span class="cp">#include</span> <span class="cpf">&lt;stdio.h&gt;</span><span class="cp">
+</span></span></span><span class="line"><span class="cl"><span class="cp">#include</span> <span class="cpf">&lt;stdlib.h&gt;</span><span class="cp">
+</span></span></span><span class="line"><span class="cl"><span class="cp">#include</span> <span class="cpf">&lt;string.h&gt;</span><span class="cp">
+</span></span></span><span class="line"><span class="cl"><span class="cp">#include</span> <span class="cpf">&lt;strings.h&gt;</span><span class="cp">
+</span></span></span><span class="line"><span class="cl"><span class="cp">#include</span> <span class="cpf">&lt;sys/epoll.h&gt;</span><span class="cp">
+</span></span></span><span class="line"><span class="cl"><span class="cp">#include</span> <span class="cpf">&lt;sys/eventfd.h&gt;</span><span class="cp">
+</span></span></span><span class="line"><span class="cl"><span class="cp">#include</span> <span class="cpf">&lt;sys/socket.h&gt;</span><span class="cp">
+</span></span></span><span class="line"><span class="cl"><span class="cp">#include</span> <span class="cpf">&lt;unistd.h&gt;</span><span class="cp">
+</span></span></span><span class="line"><span class="cl">
+</span></span><span class="line"><span class="cl"><span class="cp">#define SERVER_PORT 8080
+</span></span></span><span class="line"><span class="cl"><span class="cp">#define BUFFER_SIZE 1024
+</span></span></span><span class="line"><span class="cl"><span class="cp">#define SUB_REACTOR_COUNT 4
+</span></span></span><span class="line"><span class="cl"><span class="cp">#define MAX_EVENTS 64
+</span></span></span><span class="line"><span class="cl"><span class="cp">#define TASK_QUEUE_SIZE 256
+</span></span></span><span class="line"><span class="cl">
+</span></span><span class="line"><span class="cl"><span class="k">typedef</span> <span class="k">struct</span> <span class="n">connection</span> <span class="kt">connection_t</span><span class="p">;</span>
+</span></span><span class="line"><span class="cl"><span class="k">typedef</span> <span class="nf">void</span> <span class="p">(</span><span class="o">*</span><span class="kt">handler_t</span><span class="p">)(</span><span class="kt">int</span><span class="p">,</span> <span class="kt">connection_t</span> <span class="o">*</span><span class="p">);</span>
+</span></span><span class="line"><span class="cl">
+</span></span><span class="line"><span class="cl"><span class="k">struct</span> <span class="n">sub_reactor</span><span class="p">;</span>
+</span></span><span class="line"><span class="cl"><span class="k">typedef</span> <span class="k">struct</span> <span class="n">sub_reactor</span> <span class="kt">sub_reactor_t</span><span class="p">;</span>
+</span></span><span class="line"><span class="cl">
+</span></span><span class="line"><span class="cl"><span class="cm">/* ---------- 连接对象 ---------- */</span>
+</span></span><span class="line"><span class="cl"><span class="k">struct</span> <span class="n">connection</span> <span class="p">{</span>
+</span></span><span class="line"><span class="cl">  <span class="kt">int</span> <span class="n">fd</span><span class="p">;</span>
+</span></span><span class="line"><span class="cl">  <span class="kt">char</span> <span class="n">read_buffer</span><span class="p">[</span><span class="n">BUFFER_SIZE</span><span class="p">];</span>
+</span></span><span class="line"><span class="cl">  <span class="kt">char</span> <span class="n">write_buffer</span><span class="p">[</span><span class="n">BUFFER_SIZE</span><span class="p">];</span>
+</span></span><span class="line"><span class="cl">  <span class="kt">int</span> <span class="n">read_buffer_len</span><span class="p">;</span>
+</span></span><span class="line"><span class="cl">  <span class="kt">int</span> <span class="n">write_buffer_len</span><span class="p">;</span>
+</span></span><span class="line"><span class="cl">  <span class="kt">int</span> <span class="n">write_offset</span><span class="p">;</span> <span class="cm">/* 已经写出去多少字节（处理部分写） */</span>
+</span></span><span class="line"><span class="cl">  <span class="kt">handler_t</span> <span class="n">read_cb</span><span class="p">;</span>
+</span></span><span class="line"><span class="cl">  <span class="kt">handler_t</span> <span class="n">write_cb</span><span class="p">;</span>
+</span></span><span class="line"><span class="cl">  <span class="kt">sub_reactor_t</span> <span class="o">*</span><span class="n">owner</span><span class="p">;</span> <span class="cm">/* 归属的 sub reactor */</span>
+</span></span><span class="line"><span class="cl"><span class="p">};</span>
+</span></span><span class="line"><span class="cl">
+</span></span><span class="line"><span class="cl"><span class="cm">/* ---------- 子 Reactor ---------- */</span>
+</span></span><span class="line"><span class="cl"><span class="k">struct</span> <span class="n">sub_reactor</span> <span class="p">{</span>
+</span></span><span class="line"><span class="cl">  <span class="kt">int</span> <span class="n">id</span><span class="p">;</span>
+</span></span><span class="line"><span class="cl">  <span class="kt">int</span> <span class="n">epoll_fd</span><span class="p">;</span>
+</span></span><span class="line"><span class="cl">  <span class="kt">int</span> <span class="n">wakeup_fd</span><span class="p">;</span> <span class="cm">/* eventfd，主线程投递新 fd 时唤醒 */</span>
+</span></span><span class="line"><span class="cl">  <span class="kt">pthread_t</span> <span class="n">tid</span><span class="p">;</span>
+</span></span><span class="line"><span class="cl">  <span class="kt">pthread_mutex_t</span> <span class="n">mutex</span><span class="p">;</span> <span class="cm">/* 保护 pending_fds 队列 */</span>
+</span></span><span class="line"><span class="cl">  <span class="kt">int</span> <span class="n">pending_fds</span><span class="p">[</span><span class="n">TASK_QUEUE_SIZE</span><span class="p">];</span>
+</span></span><span class="line"><span class="cl">  <span class="kt">int</span> <span class="n">pending_head</span><span class="p">,</span> <span class="n">pending_tail</span><span class="p">,</span> <span class="n">pending_count</span><span class="p">;</span>
+</span></span><span class="line"><span class="cl"><span class="p">};</span>
+</span></span><span class="line"><span class="cl">
+</span></span><span class="line"><span class="cl"><span class="k">static</span> <span class="kt">sub_reactor_t</span> <span class="n">g_sub_reactors</span><span class="p">[</span><span class="n">SUB_REACTOR_COUNT</span><span class="p">];</span>
+</span></span><span class="line"><span class="cl"><span class="k">static</span> <span class="kt">int</span> <span class="n">g_next_sub</span> <span class="o">=</span> <span class="mi">0</span><span class="p">;</span>
+</span></span><span class="line"><span class="cl">
+</span></span><span class="line"><span class="cl"><span class="cm">/* ---------- epoll 辅助 ---------- */</span>
+</span></span><span class="line"><span class="cl"><span class="k">static</span> <span class="kt">int</span> <span class="nf">epoll_add</span><span class="p">(</span><span class="kt">int</span> <span class="n">epoll_fd</span><span class="p">,</span> <span class="kt">int</span> <span class="n">fd</span><span class="p">,</span> <span class="kt">uint32_t</span> <span class="n">events</span><span class="p">,</span> <span class="kt">void</span> <span class="o">*</span><span class="n">ptr</span><span class="p">)</span> <span class="p">{</span>
+</span></span><span class="line"><span class="cl">  <span class="k">struct</span> <span class="n">epoll_event</span> <span class="n">ev</span><span class="p">;</span>
+</span></span><span class="line"><span class="cl">  <span class="nf">bzero</span><span class="p">(</span><span class="o">&amp;</span><span class="n">ev</span><span class="p">,</span> <span class="k">sizeof</span><span class="p">(</span><span class="n">ev</span><span class="p">));</span>
+</span></span><span class="line"><span class="cl">  <span class="n">ev</span><span class="p">.</span><span class="n">events</span> <span class="o">=</span> <span class="n">events</span><span class="p">;</span>
+</span></span><span class="line"><span class="cl">  <span class="n">ev</span><span class="p">.</span><span class="n">data</span><span class="p">.</span><span class="n">ptr</span> <span class="o">=</span> <span class="n">ptr</span><span class="p">;</span>
+</span></span><span class="line"><span class="cl">  <span class="k">return</span> <span class="nf">epoll_ctl</span><span class="p">(</span><span class="n">epoll_fd</span><span class="p">,</span> <span class="n">EPOLL_CTL_ADD</span><span class="p">,</span> <span class="n">fd</span><span class="p">,</span> <span class="o">&amp;</span><span class="n">ev</span><span class="p">);</span>
+</span></span><span class="line"><span class="cl"><span class="p">}</span>
+</span></span><span class="line"><span class="cl">
+</span></span><span class="line"><span class="cl"><span class="k">static</span> <span class="kt">int</span> <span class="nf">epoll_mod</span><span class="p">(</span><span class="kt">int</span> <span class="n">epoll_fd</span><span class="p">,</span> <span class="kt">int</span> <span class="n">fd</span><span class="p">,</span> <span class="kt">uint32_t</span> <span class="n">events</span><span class="p">,</span> <span class="kt">void</span> <span class="o">*</span><span class="n">ptr</span><span class="p">)</span> <span class="p">{</span>
+</span></span><span class="line"><span class="cl">  <span class="k">struct</span> <span class="n">epoll_event</span> <span class="n">ev</span><span class="p">;</span>
+</span></span><span class="line"><span class="cl">  <span class="nf">bzero</span><span class="p">(</span><span class="o">&amp;</span><span class="n">ev</span><span class="p">,</span> <span class="k">sizeof</span><span class="p">(</span><span class="n">ev</span><span class="p">));</span>
+</span></span><span class="line"><span class="cl">  <span class="n">ev</span><span class="p">.</span><span class="n">events</span> <span class="o">=</span> <span class="n">events</span><span class="p">;</span>
+</span></span><span class="line"><span class="cl">  <span class="n">ev</span><span class="p">.</span><span class="n">data</span><span class="p">.</span><span class="n">ptr</span> <span class="o">=</span> <span class="n">ptr</span><span class="p">;</span>
+</span></span><span class="line"><span class="cl">  <span class="k">return</span> <span class="nf">epoll_ctl</span><span class="p">(</span><span class="n">epoll_fd</span><span class="p">,</span> <span class="n">EPOLL_CTL_MOD</span><span class="p">,</span> <span class="n">fd</span><span class="p">,</span> <span class="o">&amp;</span><span class="n">ev</span><span class="p">);</span>
+</span></span><span class="line"><span class="cl"><span class="p">}</span>
+</span></span><span class="line"><span class="cl">
+</span></span><span class="line"><span class="cl"><span class="k">static</span> <span class="kt">void</span> <span class="nf">set_nonblocking</span><span class="p">(</span><span class="kt">int</span> <span class="n">fd</span><span class="p">)</span> <span class="p">{</span>
+</span></span><span class="line"><span class="cl">  <span class="kt">int</span> <span class="n">flags</span> <span class="o">=</span> <span class="nf">fcntl</span><span class="p">(</span><span class="n">fd</span><span class="p">,</span> <span class="n">F_GETFL</span><span class="p">,</span> <span class="mi">0</span><span class="p">);</span>
+</span></span><span class="line"><span class="cl">  <span class="k">if</span> <span class="p">(</span><span class="n">flags</span> <span class="o">==</span> <span class="o">-</span><span class="mi">1</span><span class="p">)</span> <span class="k">return</span><span class="p">;</span>
+</span></span><span class="line"><span class="cl">  <span class="nf">fcntl</span><span class="p">(</span><span class="n">fd</span><span class="p">,</span> <span class="n">F_SETFL</span><span class="p">,</span> <span class="n">flags</span> <span class="o">|</span> <span class="n">O_NONBLOCK</span><span class="p">);</span>
+</span></span><span class="line"><span class="cl"><span class="p">}</span>
+</span></span><span class="line"><span class="cl">
+</span></span><span class="line"><span class="cl"><span class="cm">/* ---------- 连接生命周期 ---------- */</span>
+</span></span><span class="line"><span class="cl"><span class="k">static</span> <span class="kt">connection_t</span> <span class="o">*</span><span class="nf">connection_new</span><span class="p">(</span><span class="kt">int</span> <span class="n">fd</span><span class="p">,</span> <span class="kt">sub_reactor_t</span> <span class="o">*</span><span class="n">owner</span><span class="p">)</span> <span class="p">{</span>
+</span></span><span class="line"><span class="cl">  <span class="kt">connection_t</span> <span class="o">*</span><span class="n">conn</span> <span class="o">=</span> <span class="p">(</span><span class="kt">connection_t</span> <span class="o">*</span><span class="p">)</span><span class="nf">calloc</span><span class="p">(</span><span class="mi">1</span><span class="p">,</span> <span class="k">sizeof</span><span class="p">(</span><span class="kt">connection_t</span><span class="p">));</span>
+</span></span><span class="line"><span class="cl">  <span class="k">if</span> <span class="p">(</span><span class="o">!</span><span class="n">conn</span><span class="p">)</span> <span class="k">return</span> <span class="nb">NULL</span><span class="p">;</span>
+</span></span><span class="line"><span class="cl">  <span class="n">conn</span><span class="o">-&gt;</span><span class="n">fd</span> <span class="o">=</span> <span class="n">fd</span><span class="p">;</span>
+</span></span><span class="line"><span class="cl">  <span class="n">conn</span><span class="o">-&gt;</span><span class="n">owner</span> <span class="o">=</span> <span class="n">owner</span><span class="p">;</span>
+</span></span><span class="line"><span class="cl">  <span class="k">return</span> <span class="n">conn</span><span class="p">;</span>
+</span></span><span class="line"><span class="cl"><span class="p">}</span>
+</span></span><span class="line"><span class="cl">
+</span></span><span class="line"><span class="cl"><span class="k">static</span> <span class="kt">void</span> <span class="nf">connection_free</span><span class="p">(</span><span class="kt">connection_t</span> <span class="o">*</span><span class="n">conn</span><span class="p">)</span> <span class="p">{</span>
+</span></span><span class="line"><span class="cl">  <span class="k">if</span> <span class="p">(</span><span class="o">!</span><span class="n">conn</span><span class="p">)</span> <span class="k">return</span><span class="p">;</span>
+</span></span><span class="line"><span class="cl">  <span class="k">if</span> <span class="p">(</span><span class="n">conn</span><span class="o">-&gt;</span><span class="n">fd</span> <span class="o">&gt;=</span> <span class="mi">0</span><span class="p">)</span> <span class="p">{</span>
+</span></span><span class="line"><span class="cl">    <span class="k">if</span> <span class="p">(</span><span class="n">conn</span><span class="o">-&gt;</span><span class="n">owner</span><span class="p">)</span> <span class="nf">epoll_ctl</span><span class="p">(</span><span class="n">conn</span><span class="o">-&gt;</span><span class="n">owner</span><span class="o">-&gt;</span><span class="n">epoll_fd</span><span class="p">,</span> <span class="n">EPOLL_CTL_DEL</span><span class="p">,</span> <span class="n">conn</span><span class="o">-&gt;</span><span class="n">fd</span><span class="p">,</span> <span class="nb">NULL</span><span class="p">);</span>
+</span></span><span class="line"><span class="cl">    <span class="nf">close</span><span class="p">(</span><span class="n">conn</span><span class="o">-&gt;</span><span class="n">fd</span><span class="p">);</span>
+</span></span><span class="line"><span class="cl">    <span class="n">conn</span><span class="o">-&gt;</span><span class="n">fd</span> <span class="o">=</span> <span class="o">-</span><span class="mi">1</span><span class="p">;</span>
+</span></span><span class="line"><span class="cl">  <span class="p">}</span>
+</span></span><span class="line"><span class="cl">  <span class="nf">free</span><span class="p">(</span><span class="n">conn</span><span class="p">);</span>
+</span></span><span class="line"><span class="cl"><span class="p">}</span>
+</span></span><span class="line"><span class="cl">
+</span></span><span class="line"><span class="cl"><span class="cm">/* ---------- 连接回调 ---------- */</span>
+</span></span><span class="line"><span class="cl"><span class="k">static</span> <span class="kt">void</span> <span class="nf">read_callback</span><span class="p">(</span><span class="kt">int</span> <span class="n">fd</span><span class="p">,</span> <span class="kt">connection_t</span> <span class="o">*</span><span class="n">conn</span><span class="p">)</span> <span class="p">{</span>
+</span></span><span class="line"><span class="cl">  <span class="kt">ssize_t</span> <span class="n">n</span> <span class="o">=</span> <span class="nf">read</span><span class="p">(</span><span class="n">fd</span><span class="p">,</span> <span class="n">conn</span><span class="o">-&gt;</span><span class="n">read_buffer</span><span class="p">,</span> <span class="n">BUFFER_SIZE</span><span class="p">);</span>
+</span></span><span class="line"><span class="cl">  <span class="k">if</span> <span class="p">(</span><span class="n">n</span> <span class="o">&lt;</span> <span class="mi">0</span><span class="p">)</span> <span class="p">{</span>
+</span></span><span class="line"><span class="cl">    <span class="k">if</span> <span class="p">(</span><span class="n">errno</span> <span class="o">==</span> <span class="n">EAGAIN</span> <span class="o">||</span> <span class="n">errno</span> <span class="o">==</span> <span class="n">EWOULDBLOCK</span><span class="p">)</span> <span class="k">return</span><span class="p">;</span>
+</span></span><span class="line"><span class="cl">    <span class="k">if</span> <span class="p">(</span><span class="n">errno</span> <span class="o">==</span> <span class="n">EINTR</span><span class="p">)</span> <span class="k">return</span><span class="p">;</span>
+</span></span><span class="line"><span class="cl">    <span class="nf">perror</span><span class="p">(</span><span class="s">&#34;read&#34;</span><span class="p">);</span>
+</span></span><span class="line"><span class="cl">    <span class="nf">connection_free</span><span class="p">(</span><span class="n">conn</span><span class="p">);</span>
+</span></span><span class="line"><span class="cl">    <span class="k">return</span><span class="p">;</span>
+</span></span><span class="line"><span class="cl">  <span class="p">}</span>
+</span></span><span class="line"><span class="cl">  <span class="k">if</span> <span class="p">(</span><span class="n">n</span> <span class="o">==</span> <span class="mi">0</span><span class="p">)</span> <span class="p">{</span>
+</span></span><span class="line"><span class="cl">    <span class="nf">printf</span><span class="p">(</span><span class="s">&#34;[sub %d] client closed fd=%d</span><span class="se">\n</span><span class="s">&#34;</span><span class="p">,</span> <span class="n">conn</span><span class="o">-&gt;</span><span class="n">owner</span><span class="o">-&gt;</span><span class="n">id</span><span class="p">,</span> <span class="n">fd</span><span class="p">);</span>
+</span></span><span class="line"><span class="cl">    <span class="nf">connection_free</span><span class="p">(</span><span class="n">conn</span><span class="p">);</span>
+</span></span><span class="line"><span class="cl">    <span class="k">return</span><span class="p">;</span>
+</span></span><span class="line"><span class="cl">  <span class="p">}</span>
+</span></span><span class="line"><span class="cl">  <span class="n">conn</span><span class="o">-&gt;</span><span class="n">read_buffer_len</span> <span class="o">=</span> <span class="p">(</span><span class="kt">int</span><span class="p">)</span><span class="n">n</span><span class="p">;</span>
+</span></span><span class="line"><span class="cl">  <span class="nf">printf</span><span class="p">(</span><span class="s">&#34;[sub %d] recv fd=%d: %.*s</span><span class="se">\n</span><span class="s">&#34;</span><span class="p">,</span> <span class="n">conn</span><span class="o">-&gt;</span><span class="n">owner</span><span class="o">-&gt;</span><span class="n">id</span><span class="p">,</span> <span class="n">fd</span><span class="p">,</span> <span class="p">(</span><span class="kt">int</span><span class="p">)</span><span class="n">n</span><span class="p">,</span>
+</span></span><span class="line"><span class="cl">         <span class="n">conn</span><span class="o">-&gt;</span><span class="n">read_buffer</span><span class="p">);</span>
+</span></span><span class="line"><span class="cl">
+</span></span><span class="line"><span class="cl">  <span class="nf">memcpy</span><span class="p">(</span><span class="n">conn</span><span class="o">-&gt;</span><span class="n">write_buffer</span><span class="p">,</span> <span class="n">conn</span><span class="o">-&gt;</span><span class="n">read_buffer</span><span class="p">,</span> <span class="p">(</span><span class="kt">size_t</span><span class="p">)</span><span class="n">n</span><span class="p">);</span>
+</span></span><span class="line"><span class="cl">  <span class="n">conn</span><span class="o">-&gt;</span><span class="n">write_buffer_len</span> <span class="o">=</span> <span class="p">(</span><span class="kt">int</span><span class="p">)</span><span class="n">n</span><span class="p">;</span>
+</span></span><span class="line"><span class="cl">  <span class="n">conn</span><span class="o">-&gt;</span><span class="n">write_offset</span> <span class="o">=</span> <span class="mi">0</span><span class="p">;</span>
+</span></span><span class="line"><span class="cl">  <span class="nf">epoll_mod</span><span class="p">(</span><span class="n">conn</span><span class="o">-&gt;</span><span class="n">owner</span><span class="o">-&gt;</span><span class="n">epoll_fd</span><span class="p">,</span> <span class="n">fd</span><span class="p">,</span> <span class="n">EPOLLOUT</span><span class="p">,</span> <span class="n">conn</span><span class="p">);</span>
+</span></span><span class="line"><span class="cl"><span class="p">}</span>
+</span></span><span class="line"><span class="cl">
+</span></span><span class="line"><span class="cl"><span class="k">static</span> <span class="kt">void</span> <span class="nf">write_callback</span><span class="p">(</span><span class="kt">int</span> <span class="n">fd</span><span class="p">,</span> <span class="kt">connection_t</span> <span class="o">*</span><span class="n">conn</span><span class="p">)</span> <span class="p">{</span>
+</span></span><span class="line"><span class="cl">  <span class="kt">ssize_t</span> <span class="n">n</span> <span class="o">=</span> <span class="nf">write</span><span class="p">(</span><span class="n">fd</span><span class="p">,</span> <span class="n">conn</span><span class="o">-&gt;</span><span class="n">write_buffer</span> <span class="o">+</span> <span class="n">conn</span><span class="o">-&gt;</span><span class="n">write_offset</span><span class="p">,</span>
+</span></span><span class="line"><span class="cl">                    <span class="n">conn</span><span class="o">-&gt;</span><span class="n">write_buffer_len</span> <span class="o">-</span> <span class="n">conn</span><span class="o">-&gt;</span><span class="n">write_offset</span><span class="p">);</span>
+</span></span><span class="line"><span class="cl">  <span class="k">if</span> <span class="p">(</span><span class="n">n</span> <span class="o">&lt;</span> <span class="mi">0</span><span class="p">)</span> <span class="p">{</span>
+</span></span><span class="line"><span class="cl">    <span class="k">if</span> <span class="p">(</span><span class="n">errno</span> <span class="o">==</span> <span class="n">EAGAIN</span> <span class="o">||</span> <span class="n">errno</span> <span class="o">==</span> <span class="n">EWOULDBLOCK</span><span class="p">)</span> <span class="k">return</span><span class="p">;</span>
+</span></span><span class="line"><span class="cl">    <span class="k">if</span> <span class="p">(</span><span class="n">errno</span> <span class="o">==</span> <span class="n">EINTR</span><span class="p">)</span> <span class="k">return</span><span class="p">;</span>
+</span></span><span class="line"><span class="cl">    <span class="nf">perror</span><span class="p">(</span><span class="s">&#34;write&#34;</span><span class="p">);</span>
+</span></span><span class="line"><span class="cl">    <span class="nf">connection_free</span><span class="p">(</span><span class="n">conn</span><span class="p">);</span>
+</span></span><span class="line"><span class="cl">    <span class="k">return</span><span class="p">;</span>
+</span></span><span class="line"><span class="cl">  <span class="p">}</span>
+</span></span><span class="line"><span class="cl">  <span class="n">conn</span><span class="o">-&gt;</span><span class="n">write_offset</span> <span class="o">+=</span> <span class="p">(</span><span class="kt">int</span><span class="p">)</span><span class="n">n</span><span class="p">;</span>
+</span></span><span class="line"><span class="cl">  <span class="k">if</span> <span class="p">(</span><span class="n">conn</span><span class="o">-&gt;</span><span class="n">write_offset</span> <span class="o">&lt;</span> <span class="n">conn</span><span class="o">-&gt;</span><span class="n">write_buffer_len</span><span class="p">)</span> <span class="k">return</span><span class="p">;</span> <span class="cm">/* 还没写完 */</span>
+</span></span><span class="line"><span class="cl">
+</span></span><span class="line"><span class="cl">  <span class="nf">printf</span><span class="p">(</span><span class="s">&#34;[sub %d] sent fd=%d: %.*s</span><span class="se">\n</span><span class="s">&#34;</span><span class="p">,</span> <span class="n">conn</span><span class="o">-&gt;</span><span class="n">owner</span><span class="o">-&gt;</span><span class="n">id</span><span class="p">,</span> <span class="n">fd</span><span class="p">,</span>
+</span></span><span class="line"><span class="cl">         <span class="n">conn</span><span class="o">-&gt;</span><span class="n">write_buffer_len</span><span class="p">,</span> <span class="n">conn</span><span class="o">-&gt;</span><span class="n">write_buffer</span><span class="p">);</span>
+</span></span><span class="line"><span class="cl">  <span class="n">conn</span><span class="o">-&gt;</span><span class="n">write_buffer_len</span> <span class="o">=</span> <span class="mi">0</span><span class="p">;</span>
+</span></span><span class="line"><span class="cl">  <span class="n">conn</span><span class="o">-&gt;</span><span class="n">write_offset</span> <span class="o">=</span> <span class="mi">0</span><span class="p">;</span>
+</span></span><span class="line"><span class="cl">  <span class="nf">epoll_mod</span><span class="p">(</span><span class="n">conn</span><span class="o">-&gt;</span><span class="n">owner</span><span class="o">-&gt;</span><span class="n">epoll_fd</span><span class="p">,</span> <span class="n">fd</span><span class="p">,</span> <span class="n">EPOLLIN</span><span class="p">,</span> <span class="n">conn</span><span class="p">);</span>
+</span></span><span class="line"><span class="cl"><span class="p">}</span>
+</span></span><span class="line"><span class="cl">
+</span></span><span class="line"><span class="cl"><span class="cm">/* ---------- sub reactor：处理主线程投递的新连接 ---------- */</span>
+</span></span><span class="line"><span class="cl"><span class="k">static</span> <span class="kt">void</span> <span class="nf">sub_reactor_handle_pending</span><span class="p">(</span><span class="kt">sub_reactor_t</span> <span class="o">*</span><span class="n">r</span><span class="p">)</span> <span class="p">{</span>
+</span></span><span class="line"><span class="cl">  <span class="kt">uint64_t</span> <span class="n">val</span><span class="p">;</span>
+</span></span><span class="line"><span class="cl">  <span class="k">while</span> <span class="p">(</span><span class="nf">read</span><span class="p">(</span><span class="n">r</span><span class="o">-&gt;</span><span class="n">wakeup_fd</span><span class="p">,</span> <span class="o">&amp;</span><span class="n">val</span><span class="p">,</span> <span class="k">sizeof</span><span class="p">(</span><span class="n">val</span><span class="p">))</span> <span class="o">&gt;</span> <span class="mi">0</span><span class="p">)</span> <span class="p">{</span>
+</span></span><span class="line"><span class="cl">    <span class="cm">/* drain eventfd，把计数器清零 */</span>
+</span></span><span class="line"><span class="cl">  <span class="p">}</span>
+</span></span><span class="line"><span class="cl">
+</span></span><span class="line"><span class="cl">  <span class="nf">pthread_mutex_lock</span><span class="p">(</span><span class="o">&amp;</span><span class="n">r</span><span class="o">-&gt;</span><span class="n">mutex</span><span class="p">);</span>
+</span></span><span class="line"><span class="cl">  <span class="k">while</span> <span class="p">(</span><span class="n">r</span><span class="o">-&gt;</span><span class="n">pending_count</span> <span class="o">&gt;</span> <span class="mi">0</span><span class="p">)</span> <span class="p">{</span>
+</span></span><span class="line"><span class="cl">    <span class="kt">int</span> <span class="n">new_fd</span> <span class="o">=</span> <span class="n">r</span><span class="o">-&gt;</span><span class="n">pending_fds</span><span class="p">[</span><span class="n">r</span><span class="o">-&gt;</span><span class="n">pending_head</span><span class="p">];</span>
+</span></span><span class="line"><span class="cl">    <span class="n">r</span><span class="o">-&gt;</span><span class="n">pending_head</span> <span class="o">=</span> <span class="p">(</span><span class="n">r</span><span class="o">-&gt;</span><span class="n">pending_head</span> <span class="o">+</span> <span class="mi">1</span><span class="p">)</span> <span class="o">%</span> <span class="n">TASK_QUEUE_SIZE</span><span class="p">;</span>
+</span></span><span class="line"><span class="cl">    <span class="n">r</span><span class="o">-&gt;</span><span class="n">pending_count</span><span class="o">--</span><span class="p">;</span>
+</span></span><span class="line"><span class="cl">    <span class="nf">pthread_mutex_unlock</span><span class="p">(</span><span class="o">&amp;</span><span class="n">r</span><span class="o">-&gt;</span><span class="n">mutex</span><span class="p">);</span> <span class="cm">/* 拿完就放锁，别让主线程等 */</span>
+</span></span><span class="line"><span class="cl">
+</span></span><span class="line"><span class="cl">    <span class="kt">connection_t</span> <span class="o">*</span><span class="n">c</span> <span class="o">=</span> <span class="nf">connection_new</span><span class="p">(</span><span class="n">new_fd</span><span class="p">,</span> <span class="n">r</span><span class="p">);</span>
+</span></span><span class="line"><span class="cl">    <span class="k">if</span> <span class="p">(</span><span class="o">!</span><span class="n">c</span><span class="p">)</span> <span class="p">{</span>
+</span></span><span class="line"><span class="cl">      <span class="nf">close</span><span class="p">(</span><span class="n">new_fd</span><span class="p">);</span>
+</span></span><span class="line"><span class="cl">    <span class="p">}</span> <span class="k">else</span> <span class="p">{</span>
+</span></span><span class="line"><span class="cl">      <span class="n">c</span><span class="o">-&gt;</span><span class="n">read_cb</span> <span class="o">=</span> <span class="n">read_callback</span><span class="p">;</span>
+</span></span><span class="line"><span class="cl">      <span class="n">c</span><span class="o">-&gt;</span><span class="n">write_cb</span> <span class="o">=</span> <span class="n">write_callback</span><span class="p">;</span>
+</span></span><span class="line"><span class="cl">      <span class="k">if</span> <span class="p">(</span><span class="nf">epoll_add</span><span class="p">(</span><span class="n">r</span><span class="o">-&gt;</span><span class="n">epoll_fd</span><span class="p">,</span> <span class="n">new_fd</span><span class="p">,</span> <span class="n">EPOLLIN</span><span class="p">,</span> <span class="n">c</span><span class="p">)</span> <span class="o">==</span> <span class="o">-</span><span class="mi">1</span><span class="p">)</span> <span class="p">{</span>
+</span></span><span class="line"><span class="cl">        <span class="nf">perror</span><span class="p">(</span><span class="s">&#34;epoll_add&#34;</span><span class="p">);</span>
+</span></span><span class="line"><span class="cl">        <span class="nf">connection_free</span><span class="p">(</span><span class="n">c</span><span class="p">);</span>
+</span></span><span class="line"><span class="cl">      <span class="p">}</span> <span class="k">else</span> <span class="p">{</span>
+</span></span><span class="line"><span class="cl">        <span class="nf">printf</span><span class="p">(</span><span class="s">&#34;[sub %d] adopted fd=%d</span><span class="se">\n</span><span class="s">&#34;</span><span class="p">,</span> <span class="n">r</span><span class="o">-&gt;</span><span class="n">id</span><span class="p">,</span> <span class="n">new_fd</span><span class="p">);</span>
+</span></span><span class="line"><span class="cl">      <span class="p">}</span>
+</span></span><span class="line"><span class="cl">    <span class="p">}</span>
+</span></span><span class="line"><span class="cl">
+</span></span><span class="line"><span class="cl">    <span class="nf">pthread_mutex_lock</span><span class="p">(</span><span class="o">&amp;</span><span class="n">r</span><span class="o">-&gt;</span><span class="n">mutex</span><span class="p">);</span>
+</span></span><span class="line"><span class="cl">  <span class="p">}</span>
+</span></span><span class="line"><span class="cl">  <span class="nf">pthread_mutex_unlock</span><span class="p">(</span><span class="o">&amp;</span><span class="n">r</span><span class="o">-&gt;</span><span class="n">mutex</span><span class="p">);</span>
+</span></span><span class="line"><span class="cl"><span class="p">}</span>
+</span></span><span class="line"><span class="cl">
+</span></span><span class="line"><span class="cl"><span class="cm">/* ---------- sub reactor 线程入口 ---------- */</span>
+</span></span><span class="line"><span class="cl"><span class="k">static</span> <span class="kt">void</span> <span class="o">*</span><span class="nf">sub_reactor_thread</span><span class="p">(</span><span class="kt">void</span> <span class="o">*</span><span class="n">arg</span><span class="p">)</span> <span class="p">{</span>
+</span></span><span class="line"><span class="cl">  <span class="kt">sub_reactor_t</span> <span class="o">*</span><span class="n">r</span> <span class="o">=</span> <span class="p">(</span><span class="kt">sub_reactor_t</span> <span class="o">*</span><span class="p">)</span><span class="n">arg</span><span class="p">;</span>
+</span></span><span class="line"><span class="cl">  <span class="nf">printf</span><span class="p">(</span><span class="s">&#34;[sub %d] started, tid=%lu</span><span class="se">\n</span><span class="s">&#34;</span><span class="p">,</span> <span class="n">r</span><span class="o">-&gt;</span><span class="n">id</span><span class="p">,</span> <span class="p">(</span><span class="kt">unsigned</span> <span class="kt">long</span><span class="p">)</span><span class="nf">pthread_self</span><span class="p">());</span>
+</span></span><span class="line"><span class="cl">
+</span></span><span class="line"><span class="cl">  <span class="cm">/* wakeup_fd 注册到本 reactor 的 epoll 中
+</span></span></span><span class="line"><span class="cl"><span class="cm">   * 用一个特殊 connection_t 指针标识（fd = -1 表示 wakeup） */</span>
+</span></span><span class="line"><span class="cl">  <span class="kt">connection_t</span> <span class="o">*</span><span class="n">wakeup_conn</span> <span class="o">=</span> <span class="nf">connection_new</span><span class="p">(</span><span class="o">-</span><span class="mi">1</span><span class="p">,</span> <span class="n">r</span><span class="p">);</span>
+</span></span><span class="line"><span class="cl">  <span class="nf">epoll_add</span><span class="p">(</span><span class="n">r</span><span class="o">-&gt;</span><span class="n">epoll_fd</span><span class="p">,</span> <span class="n">r</span><span class="o">-&gt;</span><span class="n">wakeup_fd</span><span class="p">,</span> <span class="n">EPOLLIN</span><span class="p">,</span> <span class="n">wakeup_conn</span><span class="p">);</span>
+</span></span><span class="line"><span class="cl">
+</span></span><span class="line"><span class="cl">  <span class="k">struct</span> <span class="n">epoll_event</span> <span class="n">events</span><span class="p">[</span><span class="n">MAX_EVENTS</span><span class="p">];</span>
+</span></span><span class="line"><span class="cl">  <span class="k">while</span> <span class="p">(</span><span class="mi">1</span><span class="p">)</span> <span class="p">{</span>
+</span></span><span class="line"><span class="cl">    <span class="kt">int</span> <span class="n">n</span> <span class="o">=</span> <span class="nf">epoll_wait</span><span class="p">(</span><span class="n">r</span><span class="o">-&gt;</span><span class="n">epoll_fd</span><span class="p">,</span> <span class="n">events</span><span class="p">,</span> <span class="n">MAX_EVENTS</span><span class="p">,</span> <span class="o">-</span><span class="mi">1</span><span class="p">);</span>
+</span></span><span class="line"><span class="cl">    <span class="k">if</span> <span class="p">(</span><span class="n">n</span> <span class="o">&lt;</span> <span class="mi">0</span><span class="p">)</span> <span class="p">{</span>
+</span></span><span class="line"><span class="cl">      <span class="k">if</span> <span class="p">(</span><span class="n">errno</span> <span class="o">==</span> <span class="n">EINTR</span><span class="p">)</span> <span class="k">continue</span><span class="p">;</span>
+</span></span><span class="line"><span class="cl">      <span class="nf">perror</span><span class="p">(</span><span class="s">&#34;epoll_wait&#34;</span><span class="p">);</span>
+</span></span><span class="line"><span class="cl">      <span class="k">break</span><span class="p">;</span>
+</span></span><span class="line"><span class="cl">    <span class="p">}</span>
+</span></span><span class="line"><span class="cl">    <span class="k">for</span> <span class="p">(</span><span class="kt">int</span> <span class="n">i</span> <span class="o">=</span> <span class="mi">0</span><span class="p">;</span> <span class="n">i</span> <span class="o">&lt;</span> <span class="n">n</span><span class="p">;</span> <span class="n">i</span><span class="o">++</span><span class="p">)</span> <span class="p">{</span>
+</span></span><span class="line"><span class="cl">      <span class="kt">connection_t</span> <span class="o">*</span><span class="n">conn</span> <span class="o">=</span> <span class="p">(</span><span class="kt">connection_t</span> <span class="o">*</span><span class="p">)</span><span class="n">events</span><span class="p">[</span><span class="n">i</span><span class="p">].</span><span class="n">data</span><span class="p">.</span><span class="n">ptr</span><span class="p">;</span>
+</span></span><span class="line"><span class="cl">      <span class="k">if</span> <span class="p">(</span><span class="o">!</span><span class="n">conn</span><span class="p">)</span> <span class="k">continue</span><span class="p">;</span>
+</span></span><span class="line"><span class="cl">      <span class="kt">uint32_t</span> <span class="n">ev</span> <span class="o">=</span> <span class="n">events</span><span class="p">[</span><span class="n">i</span><span class="p">].</span><span class="n">events</span><span class="p">;</span>
+</span></span><span class="line"><span class="cl">
+</span></span><span class="line"><span class="cl">      <span class="cm">/* wakeup 事件：处理 pending 新连接 */</span>
+</span></span><span class="line"><span class="cl">      <span class="k">if</span> <span class="p">(</span><span class="n">conn</span><span class="o">-&gt;</span><span class="n">fd</span> <span class="o">==</span> <span class="o">-</span><span class="mi">1</span><span class="p">)</span> <span class="p">{</span>
+</span></span><span class="line"><span class="cl">        <span class="nf">sub_reactor_handle_pending</span><span class="p">(</span><span class="n">r</span><span class="p">);</span>
+</span></span><span class="line"><span class="cl">        <span class="k">continue</span><span class="p">;</span>
+</span></span><span class="line"><span class="cl">      <span class="p">}</span>
+</span></span><span class="line"><span class="cl">
+</span></span><span class="line"><span class="cl">      <span class="k">if</span> <span class="p">(</span><span class="n">ev</span> <span class="o">&amp;</span> <span class="n">EPOLLIN</span><span class="p">)</span> <span class="p">{</span>
+</span></span><span class="line"><span class="cl">        <span class="n">conn</span><span class="o">-&gt;</span><span class="nf">read_cb</span><span class="p">(</span><span class="n">conn</span><span class="o">-&gt;</span><span class="n">fd</span><span class="p">,</span> <span class="n">conn</span><span class="p">);</span>
+</span></span><span class="line"><span class="cl">      <span class="p">}</span> <span class="k">else</span> <span class="k">if</span> <span class="p">(</span><span class="n">ev</span> <span class="o">&amp;</span> <span class="n">EPOLLOUT</span><span class="p">)</span> <span class="p">{</span>
+</span></span><span class="line"><span class="cl">        <span class="n">conn</span><span class="o">-&gt;</span><span class="nf">write_cb</span><span class="p">(</span><span class="n">conn</span><span class="o">-&gt;</span><span class="n">fd</span><span class="p">,</span> <span class="n">conn</span><span class="p">);</span>
+</span></span><span class="line"><span class="cl">      <span class="p">}</span> <span class="k">else</span> <span class="k">if</span> <span class="p">(</span><span class="n">ev</span> <span class="o">&amp;</span> <span class="p">(</span><span class="n">EPOLLERR</span> <span class="o">|</span> <span class="n">EPOLLHUP</span><span class="p">))</span> <span class="p">{</span>
+</span></span><span class="line"><span class="cl">        <span class="nf">connection_free</span><span class="p">(</span><span class="n">conn</span><span class="p">);</span>
+</span></span><span class="line"><span class="cl">      <span class="p">}</span>
+</span></span><span class="line"><span class="cl">    <span class="p">}</span>
+</span></span><span class="line"><span class="cl">  <span class="p">}</span>
+</span></span><span class="line"><span class="cl">  <span class="k">return</span> <span class="nb">NULL</span><span class="p">;</span>
+</span></span><span class="line"><span class="cl"><span class="p">}</span>
+</span></span><span class="line"><span class="cl">
+</span></span><span class="line"><span class="cl"><span class="cm">/* ---------- 主 Reactor 投递新连接 ---------- */</span>
+</span></span><span class="line"><span class="cl"><span class="k">static</span> <span class="kt">void</span> <span class="nf">sub_reactor_dispatch</span><span class="p">(</span><span class="kt">int</span> <span class="n">client_fd</span><span class="p">)</span> <span class="p">{</span>
+</span></span><span class="line"><span class="cl">  <span class="kt">int</span> <span class="n">idx</span> <span class="o">=</span> <span class="n">g_next_sub</span><span class="o">++</span> <span class="o">%</span> <span class="n">SUB_REACTOR_COUNT</span><span class="p">;</span>
+</span></span><span class="line"><span class="cl">  <span class="kt">sub_reactor_t</span> <span class="o">*</span><span class="n">r</span> <span class="o">=</span> <span class="o">&amp;</span><span class="n">g_sub_reactors</span><span class="p">[</span><span class="n">idx</span><span class="p">];</span>
+</span></span><span class="line"><span class="cl">
+</span></span><span class="line"><span class="cl">  <span class="nf">pthread_mutex_lock</span><span class="p">(</span><span class="o">&amp;</span><span class="n">r</span><span class="o">-&gt;</span><span class="n">mutex</span><span class="p">);</span>
+</span></span><span class="line"><span class="cl">  <span class="k">if</span> <span class="p">(</span><span class="n">r</span><span class="o">-&gt;</span><span class="n">pending_count</span> <span class="o">&gt;=</span> <span class="n">TASK_QUEUE_SIZE</span><span class="p">)</span> <span class="p">{</span>
+</span></span><span class="line"><span class="cl">    <span class="nf">pthread_mutex_unlock</span><span class="p">(</span><span class="o">&amp;</span><span class="n">r</span><span class="o">-&gt;</span><span class="n">mutex</span><span class="p">);</span>
+</span></span><span class="line"><span class="cl">    <span class="nf">fprintf</span><span class="p">(</span><span class="n">stderr</span><span class="p">,</span> <span class="s">&#34;sub %d queue full, drop fd=%d</span><span class="se">\n</span><span class="s">&#34;</span><span class="p">,</span> <span class="n">r</span><span class="o">-&gt;</span><span class="n">id</span><span class="p">,</span> <span class="n">client_fd</span><span class="p">);</span>
+</span></span><span class="line"><span class="cl">    <span class="nf">close</span><span class="p">(</span><span class="n">client_fd</span><span class="p">);</span>
+</span></span><span class="line"><span class="cl">    <span class="k">return</span><span class="p">;</span>
+</span></span><span class="line"><span class="cl">  <span class="p">}</span>
+</span></span><span class="line"><span class="cl">  <span class="n">r</span><span class="o">-&gt;</span><span class="n">pending_fds</span><span class="p">[</span><span class="n">r</span><span class="o">-&gt;</span><span class="n">pending_tail</span><span class="p">]</span> <span class="o">=</span> <span class="n">client_fd</span><span class="p">;</span>
+</span></span><span class="line"><span class="cl">  <span class="n">r</span><span class="o">-&gt;</span><span class="n">pending_tail</span> <span class="o">=</span> <span class="p">(</span><span class="n">r</span><span class="o">-&gt;</span><span class="n">pending_tail</span> <span class="o">+</span> <span class="mi">1</span><span class="p">)</span> <span class="o">%</span> <span class="n">TASK_QUEUE_SIZE</span><span class="p">;</span>
+</span></span><span class="line"><span class="cl">  <span class="n">r</span><span class="o">-&gt;</span><span class="n">pending_count</span><span class="o">++</span><span class="p">;</span>
+</span></span><span class="line"><span class="cl">  <span class="nf">pthread_mutex_unlock</span><span class="p">(</span><span class="o">&amp;</span><span class="n">r</span><span class="o">-&gt;</span><span class="n">mutex</span><span class="p">);</span>
+</span></span><span class="line"><span class="cl">
+</span></span><span class="line"><span class="cl">  <span class="cm">/* 唤醒 sub reactor */</span>
+</span></span><span class="line"><span class="cl">  <span class="kt">uint64_t</span> <span class="n">one</span> <span class="o">=</span> <span class="mi">1</span><span class="p">;</span>
+</span></span><span class="line"><span class="cl">  <span class="kt">ssize_t</span> <span class="n">n</span> <span class="o">=</span> <span class="nf">write</span><span class="p">(</span><span class="n">r</span><span class="o">-&gt;</span><span class="n">wakeup_fd</span><span class="p">,</span> <span class="o">&amp;</span><span class="n">one</span><span class="p">,</span> <span class="k">sizeof</span><span class="p">(</span><span class="n">one</span><span class="p">));</span>
+</span></span><span class="line"><span class="cl">  <span class="p">(</span><span class="kt">void</span><span class="p">)</span><span class="n">n</span><span class="p">;</span>
+</span></span><span class="line"><span class="cl"><span class="p">}</span>
+</span></span><span class="line"><span class="cl">
+</span></span><span class="line"><span class="cl"><span class="cm">/* ---------- 主 Reactor：accept ---------- */</span>
+</span></span><span class="line"><span class="cl"><span class="k">static</span> <span class="kt">connection_t</span> <span class="o">*</span><span class="n">g_listen_conn</span><span class="p">;</span>
+</span></span><span class="line"><span class="cl">
+</span></span><span class="line"><span class="cl"><span class="k">static</span> <span class="kt">void</span> <span class="nf">main_read_cb</span><span class="p">(</span><span class="kt">int</span> <span class="n">fd</span><span class="p">,</span> <span class="kt">connection_t</span> <span class="o">*</span><span class="n">conn</span><span class="p">)</span> <span class="p">{</span>
+</span></span><span class="line"><span class="cl">  <span class="p">(</span><span class="kt">void</span><span class="p">)</span><span class="n">conn</span><span class="p">;</span>
+</span></span><span class="line"><span class="cl">  <span class="k">while</span> <span class="p">(</span><span class="mi">1</span><span class="p">)</span> <span class="p">{</span>
+</span></span><span class="line"><span class="cl">    <span class="k">struct</span> <span class="n">sockaddr_in</span> <span class="n">client_addr</span><span class="p">;</span>
+</span></span><span class="line"><span class="cl">    <span class="kt">socklen_t</span> <span class="n">client_len</span> <span class="o">=</span> <span class="k">sizeof</span><span class="p">(</span><span class="n">client_addr</span><span class="p">);</span>
+</span></span><span class="line"><span class="cl">    <span class="kt">int</span> <span class="n">client_fd</span> <span class="o">=</span> <span class="nf">accept</span><span class="p">(</span><span class="n">fd</span><span class="p">,</span> <span class="p">(</span><span class="k">struct</span> <span class="n">sockaddr</span> <span class="o">*</span><span class="p">)</span><span class="o">&amp;</span><span class="n">client_addr</span><span class="p">,</span> <span class="o">&amp;</span><span class="n">client_len</span><span class="p">);</span>
+</span></span><span class="line"><span class="cl">    <span class="k">if</span> <span class="p">(</span><span class="n">client_fd</span> <span class="o">==</span> <span class="o">-</span><span class="mi">1</span><span class="p">)</span> <span class="p">{</span>
+</span></span><span class="line"><span class="cl">      <span class="k">if</span> <span class="p">(</span><span class="n">errno</span> <span class="o">==</span> <span class="n">EAGAIN</span> <span class="o">||</span> <span class="n">errno</span> <span class="o">==</span> <span class="n">EWOULDBLOCK</span><span class="p">)</span> <span class="k">break</span><span class="p">;</span>
+</span></span><span class="line"><span class="cl">      <span class="k">if</span> <span class="p">(</span><span class="n">errno</span> <span class="o">==</span> <span class="n">EINTR</span><span class="p">)</span> <span class="k">continue</span><span class="p">;</span>
+</span></span><span class="line"><span class="cl">      <span class="nf">perror</span><span class="p">(</span><span class="s">&#34;accept&#34;</span><span class="p">);</span>
+</span></span><span class="line"><span class="cl">      <span class="k">break</span><span class="p">;</span>
+</span></span><span class="line"><span class="cl">    <span class="p">}</span>
+</span></span><span class="line"><span class="cl">    <span class="nf">set_nonblocking</span><span class="p">(</span><span class="n">client_fd</span><span class="p">);</span>
+</span></span><span class="line"><span class="cl">
+</span></span><span class="line"><span class="cl">    <span class="nf">printf</span><span class="p">(</span><span class="s">&#34;[main] accepted fd=%d from %s:%d</span><span class="se">\n</span><span class="s">&#34;</span><span class="p">,</span> <span class="n">client_fd</span><span class="p">,</span>
+</span></span><span class="line"><span class="cl">           <span class="nf">inet_ntoa</span><span class="p">(</span><span class="n">client_addr</span><span class="p">.</span><span class="n">sin_addr</span><span class="p">),</span> <span class="nf">ntohs</span><span class="p">(</span><span class="n">client_addr</span><span class="p">.</span><span class="n">sin_port</span><span class="p">));</span>
+</span></span><span class="line"><span class="cl">
+</span></span><span class="line"><span class="cl">    <span class="nf">sub_reactor_dispatch</span><span class="p">(</span><span class="n">client_fd</span><span class="p">);</span>
+</span></span><span class="line"><span class="cl">  <span class="p">}</span>
+</span></span><span class="line"><span class="cl"><span class="p">}</span>
+</span></span><span class="line"><span class="cl">
+</span></span><span class="line"><span class="cl"><span class="cm">/* ---------- 初始化 ---------- */</span>
+</span></span><span class="line"><span class="cl"><span class="k">static</span> <span class="kt">int</span> <span class="nf">start_sub_reactors</span><span class="p">(</span><span class="kt">void</span><span class="p">)</span> <span class="p">{</span>
+</span></span><span class="line"><span class="cl">  <span class="k">for</span> <span class="p">(</span><span class="kt">int</span> <span class="n">i</span> <span class="o">=</span> <span class="mi">0</span><span class="p">;</span> <span class="n">i</span> <span class="o">&lt;</span> <span class="n">SUB_REACTOR_COUNT</span><span class="p">;</span> <span class="n">i</span><span class="o">++</span><span class="p">)</span> <span class="p">{</span>
+</span></span><span class="line"><span class="cl">    <span class="kt">sub_reactor_t</span> <span class="o">*</span><span class="n">r</span> <span class="o">=</span> <span class="o">&amp;</span><span class="n">g_sub_reactors</span><span class="p">[</span><span class="n">i</span><span class="p">];</span>
+</span></span><span class="line"><span class="cl">    <span class="n">r</span><span class="o">-&gt;</span><span class="n">id</span> <span class="o">=</span> <span class="n">i</span><span class="p">;</span>
+</span></span><span class="line"><span class="cl">    <span class="n">r</span><span class="o">-&gt;</span><span class="n">epoll_fd</span> <span class="o">=</span> <span class="nf">epoll_create1</span><span class="p">(</span><span class="mi">0</span><span class="p">);</span>
+</span></span><span class="line"><span class="cl">    <span class="k">if</span> <span class="p">(</span><span class="n">r</span><span class="o">-&gt;</span><span class="n">epoll_fd</span> <span class="o">==</span> <span class="o">-</span><span class="mi">1</span><span class="p">)</span> <span class="p">{</span>
+</span></span><span class="line"><span class="cl">      <span class="nf">perror</span><span class="p">(</span><span class="s">&#34;epoll_create1&#34;</span><span class="p">);</span>
+</span></span><span class="line"><span class="cl">      <span class="k">return</span> <span class="o">-</span><span class="mi">1</span><span class="p">;</span>
+</span></span><span class="line"><span class="cl">    <span class="p">}</span>
+</span></span><span class="line"><span class="cl">    <span class="n">r</span><span class="o">-&gt;</span><span class="n">wakeup_fd</span> <span class="o">=</span> <span class="nf">eventfd</span><span class="p">(</span><span class="mi">0</span><span class="p">,</span> <span class="n">EFD_NONBLOCK</span><span class="p">);</span>
+</span></span><span class="line"><span class="cl">    <span class="k">if</span> <span class="p">(</span><span class="n">r</span><span class="o">-&gt;</span><span class="n">wakeup_fd</span> <span class="o">==</span> <span class="o">-</span><span class="mi">1</span><span class="p">)</span> <span class="p">{</span>
+</span></span><span class="line"><span class="cl">      <span class="nf">perror</span><span class="p">(</span><span class="s">&#34;eventfd&#34;</span><span class="p">);</span>
+</span></span><span class="line"><span class="cl">      <span class="k">return</span> <span class="o">-</span><span class="mi">1</span><span class="p">;</span>
+</span></span><span class="line"><span class="cl">    <span class="p">}</span>
+</span></span><span class="line"><span class="cl">    <span class="n">r</span><span class="o">-&gt;</span><span class="n">pending_head</span> <span class="o">=</span> <span class="n">r</span><span class="o">-&gt;</span><span class="n">pending_tail</span> <span class="o">=</span> <span class="n">r</span><span class="o">-&gt;</span><span class="n">pending_count</span> <span class="o">=</span> <span class="mi">0</span><span class="p">;</span>
+</span></span><span class="line"><span class="cl">    <span class="nf">pthread_mutex_init</span><span class="p">(</span><span class="o">&amp;</span><span class="n">r</span><span class="o">-&gt;</span><span class="n">mutex</span><span class="p">,</span> <span class="nb">NULL</span><span class="p">);</span>
+</span></span><span class="line"><span class="cl">
+</span></span><span class="line"><span class="cl">    <span class="k">if</span> <span class="p">(</span><span class="nf">pthread_create</span><span class="p">(</span><span class="o">&amp;</span><span class="n">r</span><span class="o">-&gt;</span><span class="n">tid</span><span class="p">,</span> <span class="nb">NULL</span><span class="p">,</span> <span class="n">sub_reactor_thread</span><span class="p">,</span> <span class="n">r</span><span class="p">)</span> <span class="o">!=</span> <span class="mi">0</span><span class="p">)</span> <span class="p">{</span>
+</span></span><span class="line"><span class="cl">      <span class="nf">perror</span><span class="p">(</span><span class="s">&#34;pthread_create&#34;</span><span class="p">);</span>
+</span></span><span class="line"><span class="cl">      <span class="k">return</span> <span class="o">-</span><span class="mi">1</span><span class="p">;</span>
+</span></span><span class="line"><span class="cl">    <span class="p">}</span>
+</span></span><span class="line"><span class="cl">  <span class="p">}</span>
+</span></span><span class="line"><span class="cl">  <span class="k">return</span> <span class="mi">0</span><span class="p">;</span>
+</span></span><span class="line"><span class="cl"><span class="p">}</span>
+</span></span><span class="line"><span class="cl">
+</span></span><span class="line"><span class="cl"><span class="kt">int</span> <span class="nf">main</span><span class="p">(</span><span class="kt">void</span><span class="p">)</span> <span class="p">{</span>
+</span></span><span class="line"><span class="cl">  <span class="cm">/* 1. 启动 sub reactor 线程池 */</span>
+</span></span><span class="line"><span class="cl">  <span class="k">if</span> <span class="p">(</span><span class="nf">start_sub_reactors</span><span class="p">()</span> <span class="o">!=</span> <span class="mi">0</span><span class="p">)</span> <span class="k">return</span> <span class="o">-</span><span class="mi">1</span><span class="p">;</span>
+</span></span><span class="line"><span class="cl">
+</span></span><span class="line"><span class="cl">  <span class="cm">/* 2. 创建监听 socket（非阻塞） */</span>
+</span></span><span class="line"><span class="cl">  <span class="kt">int</span> <span class="n">server_fd</span> <span class="o">=</span> <span class="nf">socket</span><span class="p">(</span><span class="n">AF_INET</span><span class="p">,</span> <span class="n">SOCK_STREAM</span><span class="p">,</span> <span class="mi">0</span><span class="p">);</span>
+</span></span><span class="line"><span class="cl">  <span class="k">if</span> <span class="p">(</span><span class="n">server_fd</span> <span class="o">==</span> <span class="o">-</span><span class="mi">1</span><span class="p">)</span> <span class="p">{</span>
+</span></span><span class="line"><span class="cl">    <span class="nf">perror</span><span class="p">(</span><span class="s">&#34;socket&#34;</span><span class="p">);</span>
+</span></span><span class="line"><span class="cl">    <span class="k">return</span> <span class="o">-</span><span class="mi">1</span><span class="p">;</span>
+</span></span><span class="line"><span class="cl">  <span class="p">}</span>
+</span></span><span class="line"><span class="cl">
+</span></span><span class="line"><span class="cl">  <span class="kt">int</span> <span class="n">opt</span> <span class="o">=</span> <span class="mi">1</span><span class="p">;</span>
+</span></span><span class="line"><span class="cl">  <span class="nf">setsockopt</span><span class="p">(</span><span class="n">server_fd</span><span class="p">,</span> <span class="n">SOL_SOCKET</span><span class="p">,</span> <span class="n">SO_REUSEADDR</span><span class="p">,</span> <span class="o">&amp;</span><span class="n">opt</span><span class="p">,</span> <span class="k">sizeof</span><span class="p">(</span><span class="n">opt</span><span class="p">));</span>
+</span></span><span class="line"><span class="cl">  <span class="nf">set_nonblocking</span><span class="p">(</span><span class="n">server_fd</span><span class="p">);</span>
+</span></span><span class="line"><span class="cl">
+</span></span><span class="line"><span class="cl">  <span class="k">struct</span> <span class="n">sockaddr_in</span> <span class="n">server_addr</span><span class="p">;</span>
+</span></span><span class="line"><span class="cl">  <span class="nf">bzero</span><span class="p">(</span><span class="o">&amp;</span><span class="n">server_addr</span><span class="p">,</span> <span class="k">sizeof</span><span class="p">(</span><span class="n">server_addr</span><span class="p">));</span>
+</span></span><span class="line"><span class="cl">  <span class="n">server_addr</span><span class="p">.</span><span class="n">sin_family</span> <span class="o">=</span> <span class="n">AF_INET</span><span class="p">;</span>
+</span></span><span class="line"><span class="cl">  <span class="n">server_addr</span><span class="p">.</span><span class="n">sin_addr</span><span class="p">.</span><span class="n">s_addr</span> <span class="o">=</span> <span class="nf">htonl</span><span class="p">(</span><span class="n">INADDR_ANY</span><span class="p">);</span>
+</span></span><span class="line"><span class="cl">  <span class="n">server_addr</span><span class="p">.</span><span class="n">sin_port</span> <span class="o">=</span> <span class="nf">htons</span><span class="p">(</span><span class="n">SERVER_PORT</span><span class="p">);</span>
+</span></span><span class="line"><span class="cl">
+</span></span><span class="line"><span class="cl">  <span class="k">if</span> <span class="p">(</span><span class="nf">bind</span><span class="p">(</span><span class="n">server_fd</span><span class="p">,</span> <span class="p">(</span><span class="k">struct</span> <span class="n">sockaddr</span> <span class="o">*</span><span class="p">)</span><span class="o">&amp;</span><span class="n">server_addr</span><span class="p">,</span> <span class="k">sizeof</span><span class="p">(</span><span class="n">server_addr</span><span class="p">))</span> <span class="o">==</span> <span class="o">-</span><span class="mi">1</span><span class="p">)</span> <span class="p">{</span>
+</span></span><span class="line"><span class="cl">    <span class="nf">perror</span><span class="p">(</span><span class="s">&#34;bind&#34;</span><span class="p">);</span>
+</span></span><span class="line"><span class="cl">    <span class="k">return</span> <span class="o">-</span><span class="mi">1</span><span class="p">;</span>
+</span></span><span class="line"><span class="cl">  <span class="p">}</span>
+</span></span><span class="line"><span class="cl">  <span class="k">if</span> <span class="p">(</span><span class="nf">listen</span><span class="p">(</span><span class="n">server_fd</span><span class="p">,</span> <span class="n">SOMAXCONN</span><span class="p">)</span> <span class="o">==</span> <span class="o">-</span><span class="mi">1</span><span class="p">)</span> <span class="p">{</span>
+</span></span><span class="line"><span class="cl">    <span class="nf">perror</span><span class="p">(</span><span class="s">&#34;listen&#34;</span><span class="p">);</span>
+</span></span><span class="line"><span class="cl">    <span class="k">return</span> <span class="o">-</span><span class="mi">1</span><span class="p">;</span>
+</span></span><span class="line"><span class="cl">  <span class="p">}</span>
+</span></span><span class="line"><span class="cl">
+</span></span><span class="line"><span class="cl">  <span class="cm">/* 3. 主 Reactor epoll */</span>
+</span></span><span class="line"><span class="cl">  <span class="kt">int</span> <span class="n">main_epoll_fd</span> <span class="o">=</span> <span class="nf">epoll_create1</span><span class="p">(</span><span class="mi">0</span><span class="p">);</span>
+</span></span><span class="line"><span class="cl">  <span class="k">if</span> <span class="p">(</span><span class="n">main_epoll_fd</span> <span class="o">==</span> <span class="o">-</span><span class="mi">1</span><span class="p">)</span> <span class="p">{</span>
+</span></span><span class="line"><span class="cl">    <span class="nf">perror</span><span class="p">(</span><span class="s">&#34;epoll_create1&#34;</span><span class="p">);</span>
+</span></span><span class="line"><span class="cl">    <span class="k">return</span> <span class="o">-</span><span class="mi">1</span><span class="p">;</span>
+</span></span><span class="line"><span class="cl">  <span class="p">}</span>
+</span></span><span class="line"><span class="cl">
+</span></span><span class="line"><span class="cl">  <span class="n">g_listen_conn</span> <span class="o">=</span> <span class="nf">connection_new</span><span class="p">(</span><span class="n">server_fd</span><span class="p">,</span> <span class="nb">NULL</span><span class="p">);</span>
+</span></span><span class="line"><span class="cl">  <span class="k">if</span> <span class="p">(</span><span class="o">!</span><span class="n">g_listen_conn</span><span class="p">)</span> <span class="p">{</span>
+</span></span><span class="line"><span class="cl">    <span class="nf">perror</span><span class="p">(</span><span class="s">&#34;connection_new&#34;</span><span class="p">);</span>
+</span></span><span class="line"><span class="cl">    <span class="k">return</span> <span class="o">-</span><span class="mi">1</span><span class="p">;</span>
+</span></span><span class="line"><span class="cl">  <span class="p">}</span>
+</span></span><span class="line"><span class="cl">  <span class="n">g_listen_conn</span><span class="o">-&gt;</span><span class="n">read_cb</span> <span class="o">=</span> <span class="n">main_read_cb</span><span class="p">;</span>
+</span></span><span class="line"><span class="cl">  <span class="k">if</span> <span class="p">(</span><span class="nf">epoll_add</span><span class="p">(</span><span class="n">main_epoll_fd</span><span class="p">,</span> <span class="n">server_fd</span><span class="p">,</span> <span class="n">EPOLLIN</span><span class="p">,</span> <span class="n">g_listen_conn</span><span class="p">)</span> <span class="o">==</span> <span class="o">-</span><span class="mi">1</span><span class="p">)</span> <span class="p">{</span>
+</span></span><span class="line"><span class="cl">    <span class="nf">perror</span><span class="p">(</span><span class="s">&#34;epoll_add&#34;</span><span class="p">);</span>
+</span></span><span class="line"><span class="cl">    <span class="k">return</span> <span class="o">-</span><span class="mi">1</span><span class="p">;</span>
+</span></span><span class="line"><span class="cl">  <span class="p">}</span>
+</span></span><span class="line"><span class="cl">
+</span></span><span class="line"><span class="cl">  <span class="nf">printf</span><span class="p">(</span><span class="s">&#34;Main-Sub Reactor server listening on %d, %d sub reactors</span><span class="se">\n</span><span class="s">&#34;</span><span class="p">,</span>
+</span></span><span class="line"><span class="cl">         <span class="n">SERVER_PORT</span><span class="p">,</span> <span class="n">SUB_REACTOR_COUNT</span><span class="p">);</span>
+</span></span><span class="line"><span class="cl">
+</span></span><span class="line"><span class="cl">  <span class="cm">/* 4. 主循环：只处理监听 fd */</span>
+</span></span><span class="line"><span class="cl">  <span class="k">struct</span> <span class="n">epoll_event</span> <span class="n">events</span><span class="p">[</span><span class="n">MAX_EVENTS</span><span class="p">];</span>
+</span></span><span class="line"><span class="cl">  <span class="k">while</span> <span class="p">(</span><span class="mi">1</span><span class="p">)</span> <span class="p">{</span>
+</span></span><span class="line"><span class="cl">    <span class="kt">int</span> <span class="n">n</span> <span class="o">=</span> <span class="nf">epoll_wait</span><span class="p">(</span><span class="n">main_epoll_fd</span><span class="p">,</span> <span class="n">events</span><span class="p">,</span> <span class="n">MAX_EVENTS</span><span class="p">,</span> <span class="o">-</span><span class="mi">1</span><span class="p">);</span>
+</span></span><span class="line"><span class="cl">    <span class="k">if</span> <span class="p">(</span><span class="n">n</span> <span class="o">&lt;</span> <span class="mi">0</span><span class="p">)</span> <span class="p">{</span>
+</span></span><span class="line"><span class="cl">      <span class="k">if</span> <span class="p">(</span><span class="n">errno</span> <span class="o">==</span> <span class="n">EINTR</span><span class="p">)</span> <span class="k">continue</span><span class="p">;</span>
+</span></span><span class="line"><span class="cl">      <span class="nf">perror</span><span class="p">(</span><span class="s">&#34;epoll_wait&#34;</span><span class="p">);</span>
+</span></span><span class="line"><span class="cl">      <span class="k">break</span><span class="p">;</span>
+</span></span><span class="line"><span class="cl">    <span class="p">}</span>
+</span></span><span class="line"><span class="cl">    <span class="k">for</span> <span class="p">(</span><span class="kt">int</span> <span class="n">i</span> <span class="o">=</span> <span class="mi">0</span><span class="p">;</span> <span class="n">i</span> <span class="o">&lt;</span> <span class="n">n</span><span class="p">;</span> <span class="n">i</span><span class="o">++</span><span class="p">)</span> <span class="p">{</span>
+</span></span><span class="line"><span class="cl">      <span class="kt">connection_t</span> <span class="o">*</span><span class="n">conn</span> <span class="o">=</span> <span class="p">(</span><span class="kt">connection_t</span> <span class="o">*</span><span class="p">)</span><span class="n">events</span><span class="p">[</span><span class="n">i</span><span class="p">].</span><span class="n">data</span><span class="p">.</span><span class="n">ptr</span><span class="p">;</span>
+</span></span><span class="line"><span class="cl">      <span class="k">if</span> <span class="p">(</span><span class="n">events</span><span class="p">[</span><span class="n">i</span><span class="p">].</span><span class="n">events</span> <span class="o">&amp;</span> <span class="n">EPOLLIN</span><span class="p">)</span> <span class="n">conn</span><span class="o">-&gt;</span><span class="nf">read_cb</span><span class="p">(</span><span class="n">conn</span><span class="o">-&gt;</span><span class="n">fd</span><span class="p">,</span> <span class="n">conn</span><span class="p">);</span>
+</span></span><span class="line"><span class="cl">    <span class="p">}</span>
+</span></span><span class="line"><span class="cl">  <span class="p">}</span>
+</span></span><span class="line"><span class="cl">
+</span></span><span class="line"><span class="cl">  <span class="nf">close</span><span class="p">(</span><span class="n">main_epoll_fd</span><span class="p">);</span>
+</span></span><span class="line"><span class="cl">  <span class="nf">close</span><span class="p">(</span><span class="n">server_fd</span><span class="p">);</span>
+</span></span><span class="line"><span class="cl">  <span class="k">return</span> <span class="mi">0</span><span class="p">;</span>
+</span></span><span class="line"><span class="cl"><span class="p">}</span>
+</span></span></code></pre></div><h2 id="跑起来看看strace-下的完整生命周期">跑起来看看：strace 下的完整生命周期</h2>
+<p>运行日志和 Reactor2 几乎一样，只是前缀从 <code>[worker i]</code> 变成了 <code>[sub i]</code>：</p>
+<div class="highlight"><pre tabindex="0" class="chroma"><code class="language-text" data-lang="text"><span class="line"><span class="cl">[sub 0] started, tid=130881584887488
+</span></span><span class="line"><span class="cl">[sub 2] started, tid=130881431795392
+</span></span><span class="line"><span class="cl">[sub 3] started, tid=130881568102080
+</span></span><span class="line"><span class="cl">Main-Sub Reactor server listening on 8080, 4 sub reactors
+</span></span><span class="line"><span class="cl">[sub 1] started, tid=130881576494784
+</span></span><span class="line"><span class="cl">[main] accepted fd=13 from 127.0.0.1:54714
+</span></span><span class="line"><span class="cl">[sub 0] adopted fd=13
+</span></span><span class="line"><span class="cl">[sub 0] recv fd=13: hello reactor 0
+</span></span><span class="line"><span class="cl">[sub 0] sent fd=13: hello reactor 0
+</span></span><span class="line"><span class="cl">[sub 0] client closed fd=13
+</span></span><span class="line"><span class="cl">[main] accepted fd=13 from 127.0.0.1:54720
+</span></span><span class="line"><span class="cl">[sub 1] adopted fd=13
+</span></span><span class="line"><span class="cl">...
+</span></span></code></pre></div><p>更硬的证据来自 <code>strace -f</code>。抓一个客户端连上来发 <code>hi</code> 再关闭，只看 <code>sub 0</code> 那个线程（tid 3382163）：</p>
+<div class="highlight"><pre tabindex="0" class="chroma"><code class="language-text" data-lang="text"><span class="line"><span class="cl">epoll_wait(3, [{events=EPOLLIN, data=...}], 64, -1) = 1   ← 门铃响了
+</span></span><span class="line"><span class="cl">read(4, &#34;\1\0\0\0\0\0\0\0&#34;, 8)  = 8                      ← drain eventfd
+</span></span><span class="line"><span class="cl">read(4, 0x..., 8)               = -1 EAGAIN              ← 再读没有了
+</span></span><span class="line"><span class="cl">epoll_ctl(3, EPOLL_CTL_ADD, 13, {events=EPOLLIN}) = 0    ← 接管新连接
+</span></span><span class="line"><span class="cl">epoll_wait(3, [{events=EPOLLIN, ...}], 64, -1) = 1       ← 客户端发来 &#34;hi&#34;
+</span></span><span class="line"><span class="cl">read(13, &#34;hi&#34;, 1024)            = 2                      ← 读
+</span></span><span class="line"><span class="cl">epoll_ctl(3, EPOLL_CTL_MOD, 13, {events=EPOLLOUT}) = 0   ← 切到可写
+</span></span><span class="line"><span class="cl">epoll_wait(3, [{events=EPOLLOUT, ...}], 64, -1) = 1
+</span></span><span class="line"><span class="cl">write(13, &#34;hi&#34;, 2)              = 2                      ← 回显
+</span></span><span class="line"><span class="cl">epoll_ctl(3, EPOLL_CTL_MOD, 13, {events=EPOLLIN}) = 0    ← 切回可读
+</span></span><span class="line"><span class="cl">epoll_wait(3, [{events=EPOLLIN, ...}], 64, -1) = 1
+</span></span><span class="line"><span class="cl">read(13, &#34;&#34;, 1024)              = 0                      ← 对端关闭
+</span></span><span class="line"><span class="cl">epoll_ctl(3, EPOLL_CTL_DEL, 13, NULL) = 0                ← 摘掉
+</span></span><span class="line"><span class="cl">close(13)                       = 0                      ← 关闭
+</span></span></code></pre></div><p>主线程那边则是一行 <code>write(4, &quot;\1\0\0\0\0\0\0\0&quot;, 8) = 8</code>——往 <code>sub 0</code> 的 eventfd 写 1，然后回去继续 <code>epoll_wait</code> 等监听 socket。<strong>一个连接从接入到关闭的全部系统调用都在同一个线程里完成</strong>，没有任何跨线程的 <code>read</code>/<code>write</code>/<code>close</code>，这就是「连接归属」带来的确定性。</p>
+<h2 id="reactor2-和-reactor3-怎么选">Reactor2 和 Reactor3 怎么选</h2>
+<table>
+  <thead>
+      <tr>
+          <th>维度</th>
+          <th>Reactor2</th>
+          <th>Reactor3</th>
+      </tr>
+  </thead>
+  <tbody>
+      <tr>
+          <td>代码行数</td>
+          <td>391</td>
+          <td>363</td>
+      </tr>
+      <tr>
+          <td>性能</td>
+          <td>基本相同：都是每连接归属一个线程，锁只在投递连接时用</td>
+          <td>相同</td>
+      </tr>
+      <tr>
+          <td>结构清晰度</td>
+          <td>状态分散在多个全局变量</td>
+          <td>一个对象 = 一个 Sub Reactor 的全部状态</td>
+      </tr>
+      <tr>
+          <td>锁粒度</td>
+          <td>每次 push/pop 各自加锁</td>
+          <td>出队后立刻放锁，建连接和注册 epoll 不持锁</td>
+      </tr>
+      <tr>
+          <td>扩展性</td>
+          <td>加功能要同时改 worker 和队列两处</td>
+          <td>加定时器、加线程数、改队列策略都在 <code>sub_reactor_t</code> 内</td>
+      </tr>
+      <tr>
+          <td>风格</td>
+          <td>直白，适合第一次读懂主从结构</td>
+          <td>接近 muduo 的 <code>EventLoop</code> + <code>EventLoopThreadPool</code></td>
+      </tr>
+  </tbody>
+</table>
+<p>实话实说：<strong>两者的吞吐没有本质差别</strong>，Reactor3 的价值在可维护性和为后续演进留的口子。muduo 里 <code>EventLoop</code> 对应这里的「一个线程 + 一个 epoll + 一个 wakeup eventfd」，<code>EventLoopThreadPool</code> 对应 <code>g_sub_reactors[]</code>，<code>runInLoop</code> 对应「把任务放进 pending 队列再 <code>write(wakeup_fd)</code>」。看懂了 Reactor3，再去看 muduo 的源码就不会迷路。</p>
+<h2 id="三种-reactor-模型对比">三种 Reactor 模型对比</h2>
+<table>
+  <thead>
+      <tr>
+          <th>维度</th>
+          <th>① 单线程单 Reactor</th>
+          <th>② 单 Reactor 多线程</th>
+          <th>③ 多 Reactor 多线程（主从）</th>
+      </tr>
+  </thead>
+  <tbody>
+      <tr>
+          <td>线程与 epoll</td>
+          <td>1 线程、1 epoll</td>
+          <td>1 个 Reactor 线程（1 epoll）+ 业务线程池</td>
+          <td>Main Reactor + N 个 Sub Reactor，各自 1 epoll</td>
+      </tr>
+      <tr>
+          <td>谁做 IO</td>
+          <td>唯一线程</td>
+          <td>Reactor 线程</td>
+          <td>各 Sub Reactor 线程</td>
+      </tr>
+      <tr>
+          <td>谁做业务</td>
+          <td>唯一线程</td>
+          <td>业务线程池（算完投递回来）</td>
+          <td>各 Sub Reactor 线程（也可以再挂业务池）</td>
+      </tr>
+      <tr>
+          <td>锁</td>
+          <td>无</td>
+          <td>队列需要锁 / 条件变量</td>
+          <td>只有投递新连接时锁队列；IO 无锁</td>
+      </tr>
+      <tr>
+          <td>优点</td>
+          <td>最简单、无锁、调试容易</td>
+          <td>IO 简单，业务计算并行</td>
+          <td>IO 并行、扩展性好，连接归属清晰</td>
+      </tr>
+      <tr>
+          <td>缺点</td>
+          <td>一个慢操作卡死全部连接；只能用 1 个核</td>
+          <td>IO 仍是单线程；结果要投递回 Reactor</td>
+          <td>结构复杂，要处理好连接归属和跨线程唤醒</td>
+      </tr>
+      <tr>
+          <td>适用场景</td>
+          <td>内存操作、命令很快（如 Redis）</td>
+          <td>业务计算重、IO 压力不大</td>
+          <td>高并发网络服务（如 muduo）</td>
+      </tr>
+      <tr>
+          <td>仓库对应</td>
+          <td><code>Reactor1.c</code></td>
+          <td>无单独文件（结构见第二篇）</td>
+          <td><code>Reactor2.c</code>、<code>Reactor3.c</code></td>
+      </tr>
+  </tbody>
+</table>
+<h2 id="修正清单三份代码改了什么">修正清单：三份代码改了什么</h2>
+<p>把三份代码和原始版本对比，修过的问题汇总如下：</p>
+<table>
+  <thead>
+      <tr>
+          <th>#</th>
+          <th>问题</th>
+          <th>原代码</th>
+          <th>后果</th>
+          <th>修正</th>
+          <th>涉及文件</th>
+      </tr>
+  </thead>
+  <tbody>
+      <tr>
+          <td>1</td>
+          <td>连接对象未清零</td>
+          <td><code>malloc</code> 后只初始化部分字段，<code>write_offset</code> 字段不存在</td>
+          <td>未初始化字段是随机值，第一次写可能越界</td>
+          <td>改用 <code>calloc</code>，新增 <code>write_offset</code></td>
+          <td>Reactor1</td>
+      </tr>
+      <tr>
+          <td>2</td>
+          <td><code>write</code> 不处理部分写</td>
+          <td>一次 <code>write</code> 写不完也把 <code>write_buffer_len</code> 清零、切回 <code>EPOLLIN</code></td>
+          <td>大包被截断，剩下的数据丢失</td>
+          <td>用 <code>write_offset</code> 续写，写完才切回</td>
+          <td>全部</td>
+      </tr>
+      <tr>
+          <td>3</td>
+          <td><code>read</code>/<code>write</code> 不区分 <code>EINTR</code></td>
+          <td><code>n &lt; 0</code> 一律 <code>perror</code> + 释放连接</td>
+          <td>被信号打断就误关正常连接</td>
+          <td><code>EINTR</code> 时直接返回，等下次事件</td>
+          <td>全部</td>
+      </tr>
+      <tr>
+          <td>4</td>
+          <td>监听 fd 阻塞、<code>accept</code> 只调一次</td>
+          <td>新连接突发时可能漏接，或空队列时卡住循环</td>
+          <td>连接挂起 / 整个循环阻塞</td>
+          <td>监听 fd 非阻塞 + 循环 <code>accept</code> 到 <code>EAGAIN</code></td>
+          <td>Reactor1</td>
+      </tr>
+      <tr>
+          <td>5</td>
+          <td>客户端 fd 未设非阻塞</td>
+          <td>阻塞 socket 上 <code>write</code> 可能卡住</td>
+          <td>慢读者拖死事件循环</td>
+          <td><code>set_nonblocking(client_fd)</code></td>
+          <td>Reactor1</td>
+      </tr>
+      <tr>
+          <td>6</td>
+          <td>事件循环两个独立 <code>if</code></td>
+          <td><code>EPOLLIN</code> 的 <code>read_cb</code> 释放连接后，接着又执行 <code>EPOLLOUT</code> 的 <code>write_cb</code></td>
+          <td>use-after-free</td>
+          <td>改为 <code>else if</code>，并处理 <code>EPOLLERR | EPOLLHUP</code></td>
+          <td>全部</td>
+      </tr>
+      <tr>
+          <td>7</td>
+          <td><code>epoll_add</code> 返回值不检查</td>
+          <td>注册失败也继续运行</td>
+          <td>连接永远收不到事件、泄漏</td>
+          <td>检查返回值并释放连接</td>
+          <td>全部</td>
+      </tr>
+      <tr>
+          <td>8</td>
+          <td><code>connection_new</code> 失败未判空</td>
+          <td>Reactor3 直接 <code>c-&gt;read_cb = ...</code></td>
+          <td>内存不足时空指针崩溃</td>
+          <td>判空并 <code>close(new_fd)</code></td>
+          <td>Reactor3</td>
+      </tr>
+      <tr>
+          <td>9</td>
+          <td><code>epoll_wait</code> 遇到 <code>EINTR</code> 直接 <code>break</code></td>
+          <td>Reactor1 原版</td>
+          <td>一个信号把服务器主循环干退出了</td>
+          <td><code>EINTR</code> 时 <code>continue</code></td>
+          <td>Reactor1</td>
+      </tr>
+      <tr>
+          <td>10</td>
+          <td>模型注释写错</td>
+          <td>Reactor2 注释写「单 Reactor 多线程」，实际每 worker 独立 epoll</td>
+          <td>读者把主从模型当成单 Reactor 多线程</td>
+          <td>改为主从 Reactor，启动日志同步</td>
+          <td>Reactor2</td>
+      </tr>
+      <tr>
+          <td>11</td>
+          <td>类型与告警</td>
+          <td><code>int n = read/write(...)</code>，<code>main(int argc, char *argv[])</code> 未用参数</td>
+          <td><code>-Wall -Wextra</code> 告警，大包长度可能截断</td>
+          <td><code>ssize_t n</code>、<code>int main(void)</code>、<code>%.*s</code> 显式长度</td>
+          <td>全部</td>
+      </tr>
+  </tbody>
+</table>
+<p>修正后三个文件用 <code>gcc -Wall -Wextra -Werror -O2 -pthread</code> 编译零告警；回归测试覆盖小包、200KB 大包、256KB 慢读者、12 个并发连接和客户端 RST，三份程序全部通过。</p>
+<h2 id="踩坑清单设计层面">踩坑清单（设计层面）</h2>
+<ol>
+<li><strong>投递顺序：先入队，再 <code>write(eventfd)</code>。</strong> 反过来会丢唤醒——worker 清掉计数后发现队列空，又睡回去，新连接没人接管。</li>
+<li><strong>eventfd 读干净。</strong> <code>EFD_NONBLOCK</code> 下循环 <code>read</code> 到 <code>EAGAIN</code>；计数器是累加的，<code>write(eventfd, 1)</code> 写 8 字节，不会因为连续敲门而丢通知。</li>
+<li><strong>一个连接只归一个线程。</strong> 跨线程 <code>close</code>/<code>read</code>/<code>write</code> 同一个 fd，轻则数据错乱，重则 fd 号复用后写到别的连接上。</li>
+<li><strong>主线程 <code>accept</code> 后不再碰这个 fd。</strong> 它只入队和敲门；注册 epoll、读、写、关都在 Sub Reactor 线程里。</li>
+<li><strong>队列满要显式拒绝并关掉 fd。</strong> <code>task_queue_push</code> / <code>sub_reactor_dispatch</code> 队列满时 <code>close(client_fd)</code>，不能静默丢弃，否则 fd 泄漏、客户端一直等。</li>
+<li><strong>主从模型只让 Main Reactor 调 <code>accept</code>。</strong> 如果多个线程都去 <code>accept</code> 同一个监听 fd，就变成「惊群」，还得处理锁和负载均衡，没必要。</li>
+<li><strong>没有优雅退出。</strong> 这三份代码都是 <code>while (1)</code> 死循环，Ctrl-C 直接杀进程；工程里需要一个 <code>quit</code> 机制（比如再注册一个 eventfd 或信号处理，让循环自己退出并回收线程）。</li>
+<li><strong><code>printf</code> 只适合演示。</strong> <code>%.*s</code> 不会越界，但二进制数据会被截断显示；而且多线程下 <code>stdout</code> 顺序不可靠，调试时看 <code>[main]</code>/<code>[worker i]</code>/<code>[sub i]</code> 前缀区分来源。</li>
+<li><strong>测试要覆盖极端情况。</strong> 小包、大包、慢读者、并发、RST 各跑一遍，比只测「hello world」靠谱得多。</li>
+</ol>
+<h2 id="小结">小结</h2>
+<ul>
+<li><strong>Reactor</strong> 把「就绪之后干什么」拆成「事件循环 + 连接对象 + 回调」，<code>data.ptr</code> 指向 <code>connection_t</code>，事件来了就知道该调谁。</li>
+<li><strong>单线程单 Reactor</strong> 简单无锁，但一个阻塞操作就能卡死整个循环，而且只能用上一个核。</li>
+<li><strong>单 Reactor 多线程</strong> 把业务计算丢给线程池，worker 只算不碰 socket，结果靠任务队列 + eventfd 投递回 Reactor 线程。</li>
+<li><strong>主从 Reactor</strong> 把 accept 和 IO 拆开，每个 Sub Reactor 有自己的 epoll 和连接集合；连接归属清晰，IO 路径无锁，跨线程只需要在投递新连接时加锁和按门铃。</li>
+<li><strong>eventfd</strong> 是「让 epoll_wait 能被内存队列叫醒」的标准答案；记住「先入队，再敲门」和「一次读干净」。</li>
+</ul>
+<p>到这里，Reactor 的三种形态、三份代码和它们之间的取舍就齐了。下一篇按专栏计划进入 HTTP 服务器——把回显逻辑换成 HTTP 请求解析和响应生成，看看一个能用的 HTTP 服务器还需要补什么。</p>
+<hr>
+<p>代码地址：<a href="https://github.com/foolwei-code/netWorking-Tutorial/tree/main/netWorking-Programming">https://github.com/foolwei-code/netWorking-Tutorial/tree/main/netWorking-Programming</a></p>
+</article>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </main>
+</div>
+<script type="application/javascript" src='https://foolwei-code.github.io/js/toc.js'></script>
+<link rel="stylesheet" href='https://foolwei-code.github.io/css/toc.css' />
+
+  
+<div id="gitalk-container" class="gitalk-container"></div>
+<link rel="stylesheet" href='https://foolwei-code.github.io/css/gitalk.css'>
+<script src='https://foolwei-code.github.io/js/gitalk.min.js'></script>
+<script>
+  const gitalk = new Gitalk({
+    clientID: 'Ov23lizw2fjqfY43cIRI',
+    clientSecret: 'b3f538832e3306c84cd3dd5aa1275c4bb8488120',
+    repo: 'foolwei-code.github.io',
+    owner: 'foolwei-code',
+    admin: ['foolwei-code'],
+    id: eval("location.pathname"), 
+    distractionFreeMode: false 
+  });
+  (function() {
+    gitalk.render('gitalk-container');
+  })();
+</script>
+
+</div>
+
+  <div class="footer container-xl width-full p-responsive">
+  <div
+    class="position-relative d-flex flex-row-reverse flex-lg-row flex-wrap flex-lg-nowrap flex-justify-center flex-lg-justify-between flex-sm-items-center pt-6 pb-2 mt-6 f6 text-gray border-top border-gray-light ">
+    <a aria-label="Homepage" title="GitHub" class="footer-octicon d-none d-lg-block mr-lg-4" href="https://foolwei-code.github.io/">
+      <svg height="24" class="octicon octicon-mark-github" viewBox="0 0 16 16" version="1.1" width="24">
+        <path fill-rule="evenodd"
+          d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.013 8.013 0 0016 8c0-4.42-3.58-8-8-8z">
+        </path>
+      </svg>
+    </a>
+    <ul class="list-style-none d-flex flex-wrap col-12 flex-justify-center flex-lg-justify-between mb-2 mb-lg-0">
+      
+      <li class="mr-3 mr-lg-0">Theme by <a href='https://github.com/MeiK2333/github-style'>github-style</a></li>
+      
+      <li class="mr-3 mr-lg-0">GitHub and the Invertocat logo are trademarks of <a href="https://github.com/">GitHub, Inc.</a></li>
+    </ul>
+  </div>
+  <div class="d-flex flex-justify-center pb-6">
+    <span class="f6 text-gray-light"></span>
+  </div>
+
+
+</div>
+
+</body>
+
+<script type="application/javascript" src="https://foolwei-code.github.io/js/github-style.js"></script>
+
+
+
+
+
+<script src="https://cdn.jsdelivr.net/npm/fuse.js/dist/fuse.min.js"></script>
+<script type="application/javascript" src='https://foolwei-code.github.io/js/search.js'></script>
+
+
+
+</html>

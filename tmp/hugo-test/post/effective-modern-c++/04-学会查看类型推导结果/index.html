@@ -173,9 +173,9 @@
 
                   
                   <span class="file-info-divider"></span>
-                  Modified <relative-time datetime="Fri, 04 Dec 2026 10:04:21 &#43;0800"
+                  Modified <relative-time datetime="Mon, 14 Dec 2026 00:19:28 &#43;0800"
                     class="no-wrap">
-                    Fri, 04 Dec 2026 10:04:21 &#43;0800</relative-time>
+                    Mon, 14 Dec 2026 00:19:28 &#43;0800</relative-time>
                   
                 </div>
               </div>
@@ -205,7 +205,7 @@
                         </div>
                       </div>
                     </details-menu>
-                      1566 Words
+                      1656 Words
                     
 
                   </div>
@@ -272,6 +272,14 @@
 </span></span></code></pre></div><blockquote>
 <p>几乎所有主流编译器都能产生有用的错误消息，只是格式不同。</p>
 </blockquote>
+<p>在模板内部同样可用，把待查类型换成模板参数即可：</p>
+<div class="highlight"><pre tabindex="0" class="chroma"><code class="language-cpp" data-lang="cpp"><span class="line"><span class="cl"><span class="k">template</span><span class="o">&lt;</span><span class="k">typename</span> <span class="n">T</span><span class="o">&gt;</span>
+</span></span><span class="line"><span class="cl"><span class="kt">void</span> <span class="n">f</span><span class="p">(</span><span class="k">const</span> <span class="n">T</span><span class="o">&amp;</span> <span class="n">param</span><span class="p">)</span>
+</span></span><span class="line"><span class="cl"><span class="p">{</span>
+</span></span><span class="line"><span class="cl">    <span class="n">TD</span><span class="o">&lt;</span><span class="n">T</span><span class="o">&gt;</span> <span class="n">tType</span><span class="p">;</span>             <span class="c1">// 报错信息里会给出 T 的实际类型
+</span></span></span><span class="line"><span class="cl">    <span class="n">TD</span><span class="o">&lt;</span><span class="k">decltype</span><span class="p">(</span><span class="n">param</span><span class="p">)</span><span class="o">&gt;</span> <span class="n">pType</span><span class="p">;</span>
+</span></span><span class="line"><span class="cl"><span class="p">}</span>
+</span></span></code></pre></div><p>如果不想污染编译错误列表，也可以配合 <code>static_assert</code> 把类型信息压进断言消息，或用 <code>TD&lt;T&gt;* p = nullptr;</code> 只触发一次报错。</p>
 <hr>
 <h2 id="方案三运行时输出">方案三：运行时输出</h2>
 <h3 id="31-typeid-与-stdtype_infoname--不推荐">3.1 <code>typeid</code> 与 <code>std::type_info::name</code> —— 不推荐</h3>
@@ -323,7 +331,7 @@
 <p>T =     PK6Widget
 param = PK6Widget</p>
 </blockquote>
-<p>MSVC输出:</p>
+<p>MSVC 输出：</p>
 <blockquote>
 <p>T =     class Widget const *
 param = class Widget const *</p>
@@ -370,7 +378,7 @@ param = class Widget const *</p>
 </span></span></code></pre></div><p>对同一调用，GCC/Clang 输出（<strong>准确</strong>）：</p>
 <div class="highlight"><pre tabindex="0" class="chroma"><code class="language-cpp" data-lang="cpp"><span class="line"><span class="cl"><span class="n">T</span> <span class="o">=</span>     <span class="n">Widget</span> <span class="k">const</span> <span class="o">*</span>
 </span></span><span class="line"><span class="cl"><span class="n">param</span> <span class="o">=</span> <span class="n">Widget</span> <span class="k">const</span> <span class="o">*</span> <span class="k">const</span><span class="o">&amp;</span>
-</span></span></code></pre></div><p>MSVC输出:</p>
+</span></span></code></pre></div><p>MSVC 输出：</p>
 <div class="highlight"><pre tabindex="0" class="chroma"><code class="language-cpp" data-lang="cpp"><span class="line"><span class="cl"><span class="n">T</span> <span class="o">=</span>     <span class="k">class</span> <span class="nc">Widget</span> <span class="k">const</span> <span class="o">*</span>
 </span></span><span class="line"><span class="cl"><span class="n">param</span> <span class="o">=</span> <span class="k">class</span> <span class="nc">Widget</span> <span class="k">const</span> <span class="o">*</span> <span class="k">const</span> <span class="o">&amp;</span>
 </span></span></code></pre></div><blockquote>

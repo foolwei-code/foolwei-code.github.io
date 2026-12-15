@@ -173,9 +173,9 @@
 
                   
                   <span class="file-info-divider"></span>
-                  Modified <relative-time datetime="Wed, 09 Dec 2026 21:59:58 &#43;0800"
+                  Modified <relative-time datetime="Mon, 14 Dec 2026 00:19:42 &#43;0800"
                     class="no-wrap">
-                    Wed, 09 Dec 2026 21:59:58 &#43;0800</relative-time>
+                    Mon, 14 Dec 2026 00:19:42 &#43;0800</relative-time>
                   
                 </div>
               </div>
@@ -205,7 +205,7 @@
                         </div>
                       </div>
                     </details-menu>
-                      1693 Words
+                      1690 Words
                     
 
                   </div>
@@ -221,7 +221,7 @@
 <h2 id="引言">引言</h2>
 <p>Item 5 论证了 <code>auto</code> 的诸多优势，但有时 <code>auto</code> 会推导出<strong>你并不想要的类型</strong>——不是因为它推导错了，而是因为初始化表达式的真实类型出乎意料。典型元凶是<strong>不可见代理类</strong>（invisible proxy class）。本条款说明问题成因与解决方案：<strong>显式类型初始化惯用法</strong>。</p>
 <hr>
-<h2 id="问题起源stdvector">问题起源：std::vector<!-- raw HTML omitted --></h2>
+<h2 id="问题起源stdvector">问题起源：std::vector<bool></h2>
 <h3 id="看似无害的代码">看似无害的代码</h3>
 <div class="highlight"><pre tabindex="0" class="chroma"><code class="language-cpp" data-lang="cpp"><span class="line"><span class="cl"><span class="n">std</span><span class="o">::</span><span class="n">vector</span><span class="o">&lt;</span><span class="kt">bool</span><span class="o">&gt;</span> <span class="n">features</span><span class="p">(</span><span class="k">const</span> <span class="n">Widget</span><span class="o">&amp;</span> <span class="n">w</span><span class="p">);</span>
 </span></span><span class="line"><span class="cl">
@@ -273,9 +273,8 @@
 <p><code>highPriority</code> 内的指针<strong>悬置（dangling）</strong></p>
 </li>
 </ol>
-<p>cpp</p>
-<p>processWidget(w, highPriority);   <em>// 未定义行为：使用悬置指针</em></p>
-<blockquote>
+<div class="highlight"><pre tabindex="0" class="chroma"><code class="language-cpp" data-lang="cpp"><span class="line"><span class="cl"><span class="n">processWidget</span><span class="p">(</span><span class="n">w</span><span class="p">,</span> <span class="n">highPriority</span><span class="p">);</span>   <span class="c1">// 未定义行为：使用悬置指针
+</span></span></span></code></pre></div><blockquote>
 <p>关键点：<code>reference</code> 的生命周期<strong>本不应超过它所在的那条语句</strong>。<code>auto</code> 把它存下来，违反了库设计的基本假设。</p>
 </blockquote>
 <hr>
@@ -304,9 +303,8 @@
 </table>
 <h3 id="表达式模板示例">表达式模板示例</h3>
 <p>数值计算库用表达式模板提升效率：</p>
-<p>cpp</p>
-<p>Matrix sum = m1 + m2 + m3 + m4;</p>
-<p><code>operator+</code> 返回的是 <code>Sum&lt;Matrix, Matrix&gt;</code> 这类<strong>代理对象</strong>，而非 <code>Matrix</code> 本身；通过隐式转换在 <code>=</code> 处才真正求值。客户应避免看到这些实际类型——用 <code>auto</code> 捕获代理对象同样危险。</p>
+<div class="highlight"><pre tabindex="0" class="chroma"><code class="language-cpp" data-lang="cpp"><span class="line"><span class="cl"><span class="n">Matrix</span> <span class="n">sum</span> <span class="o">=</span> <span class="n">m1</span> <span class="o">+</span> <span class="n">m2</span> <span class="o">+</span> <span class="n">m3</span> <span class="o">+</span> <span class="n">m4</span><span class="p">;</span>
+</span></span></code></pre></div><p><code>operator+</code> 返回的是 <code>Sum&lt;Matrix, Matrix&gt;</code> 这类<strong>代理对象</strong>，而非 <code>Matrix</code> 本身；通过隐式转换在 <code>=</code> 处才真正求值。客户应避免看到这些实际类型——用 <code>auto</code> 捕获代理对象同样危险。</p>
 <hr>
 <h2 id="如何发现代理类">如何发现代理类</h2>
 <p>代理类被设计为&quot;不可见&quot;，但并非无迹可寻：</p>
@@ -336,9 +334,8 @@
 <hr>
 <h2 id="解决方案显式类型初始化惯用法">解决方案：显式类型初始化惯用法</h2>
 <p><strong>不需要抛弃 auto</strong>。问题不在 auto，而在于 auto 推导出了非期望类型。解法是<strong>用类型转换强制推导出你想要的类型</strong>：</p>
-<p>cpp</p>
-<p>auto highPriority = static_cast<!-- raw HTML omitted -->(features(w)[5]);</p>
-<ul>
+<div class="highlight"><pre tabindex="0" class="chroma"><code class="language-cpp" data-lang="cpp"><span class="line"><span class="cl"><span class="k">auto</span> <span class="n">highPriority</span> <span class="o">=</span> <span class="k">static_cast</span><span class="o">&lt;</span><span class="kt">bool</span><span class="o">&gt;</span><span class="p">(</span><span class="n">features</span><span class="p">(</span><span class="n">w</span><span class="p">)[</span><span class="mi">5</span><span class="p">]);</span>
+</span></span></code></pre></div><ul>
 <li>
 <p><code>features(w)[5]</code> 仍返回 <code>reference</code></p>
 </li>

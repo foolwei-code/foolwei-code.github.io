@@ -6,7 +6,7 @@
     <description>Recent content in High Performance Component on Konger&#39;s blog</description>
     <generator>Hugo</generator>
     <language>zh-cn</language>
-    <lastBuildDate>Sun, 06 Dec 2026 14:21:01 +0800</lastBuildDate>
+    <lastBuildDate>Tue, 15 Dec 2026 11:08:40 +0800</lastBuildDate>
     <atom:link href="https://foolwei-code.github.io/post/high-performance-component/index.xml" rel="self" type="application/rss+xml" />
     <item>
       <title>原子操作CAS与锁的实现</title>
@@ -14,6 +14,20 @@
       <pubDate>Sat, 05 Dec 2026 21:24:25 +0800</pubDate>
       <guid>https://foolwei-code.github.io/post/high-performance-component/%E5%8E%9F%E5%AD%90%E6%93%8D%E4%BD%9Ccas%E4%B8%8E%E9%94%81%E7%9A%84%E5%AE%9E%E7%8E%B0/</guid>
       <description>该blog将会介绍原子性，缓存一致性，内存序，锁等知识点</description>
+    </item>
+    <item>
+      <title>手写死锁检测组件</title>
+      <link>https://foolwei-code.github.io/post/high-performance-component/%E6%89%8B%E5%86%99%E6%AD%BB%E9%94%81%E6%A3%80%E6%B5%8B%E7%BB%84%E4%BB%B6/</link>
+      <pubDate>Mon, 14 Dec 2026 17:11:53 +0800</pubDate>
+      <guid>https://foolwei-code.github.io/post/high-performance-component/%E6%89%8B%E5%86%99%E6%AD%BB%E9%94%81%E6%A3%80%E6%B5%8B%E7%BB%84%E4%BB%B6/</guid>
+      <description>用 dlsym 钩住 pthread_mutex_lock/unlock，把线程间的等待关系建成有向图，再用 DFS 抓出环——从零实现一个能自己喊&amp;quot;死锁了&amp;quot;的组件</description>
+    </item>
+    <item>
+      <title>手写内存检测组件</title>
+      <link>https://foolwei-code.github.io/post/high-performance-component/%E6%89%8B%E5%86%99%E5%86%85%E5%AD%98%E6%A3%80%E6%B5%8B%E7%BB%84%E4%BB%B6/</link>
+      <pubDate>Tue, 15 Dec 2026 10:47:50 +0800</pubDate>
+      <guid>https://foolwei-code.github.io/post/high-performance-component/%E6%89%8B%E5%86%99%E5%86%85%E5%AD%98%E6%A3%80%E6%B5%8B%E7%BB%84%E4%BB%B6/</guid>
+      <description>从宏替换到 dlsym hook，手写一个内存泄漏检测组件：分配建文件、释放删文件、泄漏看目录，再用 __builtin_return_address + addr2line 把地址还原成行号</description>
     </item>
   </channel>
 </rss>

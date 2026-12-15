@@ -1,0 +1,797 @@
+<!DOCTYPE html>
+<html lang="zh-cn">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width">
+    <script type="application/javascript" src='https://foolwei-code.github.io/js/theme-mode.js'></script>
+    <link rel="stylesheet" href='https://foolwei-code.github.io/css/frameworks.min.css' />
+    <link rel="stylesheet" href='https://foolwei-code.github.io/css/github.min.css' />
+    <link rel="stylesheet" href='https://foolwei-code.github.io/css/github-style.css' />
+    <link rel="stylesheet" href='https://foolwei-code.github.io/css/light.css' />
+    <link rel="stylesheet" href='https://foolwei-code.github.io/css/dark.css' />
+    <link rel="stylesheet" href='https://foolwei-code.github.io/css/syntax.css' />
+    <title>HTTP 服务器（三）：状态机解析与缓冲区的三个游标 - Konger&#39;s blog</title>
+    
+    <link rel="icon" type="image/x-icon" href='https://foolwei-code.github.io/images/favicon.ico'>
+    
+    <meta name="theme-color" content="#1e2327">
+
+    <link rel="stylesheet" href="https://foolwei-code.github.io/css/custom.css">
+    <script type="text/javascript" src="https://foolwei-code.github.io/js/custom.js"></script>
+    
+
+    
+    <meta
+  name="description"
+  content="TCP 是字节流，一次 recv 可能只有半个请求，也可能粘着两个请求。HTTP 解析因此必须是一个「在缓冲区上逐步推进」的状态机：parse_line 负责切出一行，process_read 按 check_state 分发，read_idx / checked_idx / start_line 三个游标记录读到哪、解析到哪、当前行从哪开始。解析成功时记下的 request_len，是长连接和流水线能正确工作的关键"
+/>
+<meta
+  name="keywords"
+  content='blog, google analytics'
+/>
+<meta name="robots" content="noodp" />
+<link rel="canonical" href="https://foolwei-code.github.io/post/computer-networking/http-fsm-parser/" />
+
+
+<meta name="twitter:card" content="summary" />
+<meta
+  name="twitter:title"
+  content="HTTP 服务器（三）：状态机解析与缓冲区的三个游标 - Konger&#39;s blog"
+/>
+<meta
+  name="twitter:description"
+  content="TCP 是字节流，一次 recv 可能只有半个请求，也可能粘着两个请求。HTTP 解析因此必须是一个「在缓冲区上逐步推进」的状态机：parse_line 负责切出一行，process_read 按 check_state 分发，read_idx / checked_idx / start_line 三个游标记录读到哪、解析到哪、当前行从哪开始。解析成功时记下的 request_len，是长连接和流水线能正确工作的关键"
+/>
+<meta name="twitter:site" content="https://foolwei-code.github.io/" />
+<meta name="twitter:creator" content="" />
+<meta
+  name="twitter:image"
+  content="https://foolwei-code.github.io/"
+/>
+
+
+<meta
+  property="og:type"
+  content="article"
+/>
+<meta
+  property="og:title"
+  content="HTTP 服务器（三）：状态机解析与缓冲区的三个游标 - Konger&#39;s blog"
+/>
+<meta
+  property="og:description"
+  content="TCP 是字节流，一次 recv 可能只有半个请求，也可能粘着两个请求。HTTP 解析因此必须是一个「在缓冲区上逐步推进」的状态机：parse_line 负责切出一行，process_read 按 check_state 分发，read_idx / checked_idx / start_line 三个游标记录读到哪、解析到哪、当前行从哪开始。解析成功时记下的 request_len，是长连接和流水线能正确工作的关键"
+/>
+<meta property="og:url" content="https://foolwei-code.github.io/post/computer-networking/http-fsm-parser/" />
+<meta property="og:site_name" content="HTTP 服务器（三）：状态机解析与缓冲区的三个游标" />
+<meta
+  property="og:image"
+  content="https://foolwei-code.github.io/"
+/>
+<meta property="og:image:width" content="2048" />
+<meta property="og:image:height" content="1024" />
+
+<meta property="article:published_time" content="2026-12-15 21:17:00 &#43;0800 CST" />
+
+
+
+
+
+
+
+
+</head>
+
+
+<body>
+  <div style="position: relative">
+  <header class="Header js-details-container Details px-3 px-md-4 px-lg-5 flex-wrap flex-md-nowrap open Details--on">
+    <div class="Header-item mobile-none" style="margin-top: -4px; margin-bottom: -4px;">
+      <a class="Header-link" href="https://foolwei-code.github.io/">
+        <img class="octicon" height="32" width="32" src="/images/page.png">
+      </a>
+    </div>
+    <div class="Header-item d-md-none">
+      <button class="Header-link btn-link js-details-target" type="button"
+        onclick="document.querySelector('#header-search').style.display = document.querySelector('#header-search').style.display == 'none'? 'block': 'none'">
+        <svg height="24" class="octicon octicon-three-bars" viewBox="0 0 16 16" version="1.1" width="24">
+          <path fill-rule="evenodd" d="M1 2.75A.75.75 0 011.75 2h12.5a.75.75 0 110 1.5H1.75A.75.75 0 011 2.75zm0 5A.75.75 0 011.75 7h12.5a.75.75 0 110 1.5H1.75A.75.75 0 011 7.75zM1.75 12a.75.75 0 100 1.5h12.5a.75.75 0 100-1.5H1.75z">
+          </path>
+        </svg>
+      </button>
+    </div>
+    <div style="display: none;" id="header-search"
+      class="Header-item Header-item--full flex-column flex-md-row width-full flex-order-2 flex-md-order-none mr-0 mr-md-3 mt-3 mt-md-0 Details-content--hidden-not-important d-md-flex">
+      <div
+        class="Header-search header-search flex-auto js-site-search position-relative flex-self-stretch flex-md-self-auto mb-3 mb-md-0 mr-0 mr-md-3 scoped-search site-scoped-search js-jump-to">
+        <div class="position-relative">
+          
+          <form target="_blank" id="search-form" action="" accept-charset="UTF-8" method="get"
+            autocomplete="off">
+            <label
+              class="Header-search-label form-control input-sm header-search-wrapper p-0 js-chromeless-input-container header-search-wrapper-jump-to position-relative d-flex flex-justify-between flex-items-center">
+              <input type="text"
+                class="Header-search-input form-control input-sm header-search-input jump-to-field js-jump-to-field js-site-search-focus js-site-search-field is-clearable"
+                name="q" value="" placeholder="Search" autocomplete="off">
+            </label>
+          </form>
+          
+        </div>
+      </div>
+    </div>
+
+    <div class="Header-item Header-item--full flex-justify-center d-md-none position-relative">
+      <a class="Header-link " href="https://foolwei-code.github.io/">
+        <img class="octicon octicon-mark-github v-align-middle" height="32" width="32" src="/images/page.png">
+      </a>
+    </div>
+    <div class="Header-item" style="margin-right: 0;">
+      <a href="javascript:void(0)" class="Header-link no-select" onclick="switchTheme()">
+        <svg style="fill: var(--color-profile-color-modes-toggle-moon);" class="no-select" viewBox="0 0 16 16"
+          version="1.1" width="16" height="16">
+          <path fill-rule="evenodd" clip-rule="evenodd"
+            d="M4.52208 7.71754C7.5782 7.71754 10.0557 5.24006 10.0557 2.18394C10.0557 1.93498 10.0392 1.68986 10.0074 1.44961C9.95801 1.07727 10.3495 0.771159 10.6474 0.99992C12.1153 2.12716 13.0615 3.89999 13.0615 5.89383C13.0615 9.29958 10.3006 12.0605 6.89485 12.0605C3.95334 12.0605 1.49286 10.001 0.876728 7.24527C0.794841 6.87902 1.23668 6.65289 1.55321 6.85451C2.41106 7.40095 3.4296 7.71754 4.52208 7.71754Z">
+          </path>
+        </svg>
+      </a>
+    </div>
+  </header>
+</div>
+
+  <div id="search-result" class="container-lg px-3 new-discussion-timeline" style="display: none;">
+</div>
+
+  
+<div class="application-main">
+  <div>
+  <main>
+    <div class="gisthead pagehead bg-gray-light pb-0 pt-3 mb-4">
+      <div class="px-0">
+        <div class="mb-3 d-flex px-3 px-md-3 px-lg-5">
+          <div class="flex-auto min-width-0 width-fit mr-3">
+            <div class="d-flex">
+              <div class="d-none d-md-block">
+                <a class="avatar mr-2 flex-shrink-0" href="https://foolwei-code.github.io/">
+                  <img class=" avatar-user"
+                    src="/images/avatar.png"
+                    width="32" height="32"></a>
+              </div>
+              <div class="d-flex flex-column">
+                <h1 class="break-word f3 text-normal mb-md-0 mb-1">
+                  <span class="author">
+                    <a href="https://foolwei-code.github.io/">Konger</a>
+                  </span>
+                  <span class="path-divider">/</span>
+                  <strong class="css-truncate css-truncate-target mr-1" style="max-width: 410px">
+                    <a href="https://foolwei-code.github.io/post/computer-networking/http-fsm-parser/">HTTP 服务器（三）：状态机解析与缓冲区的三个游标</a>
+                  </strong>
+                </h1>
+                <div class="note m-0">
+                  Created <relative-time datetime="Tue, 15 Dec 2026 21:17:00 &#43;0800"
+                    class="no-wrap">
+                    Tue, 15 Dec 2026 21:17:00 &#43;0800</relative-time>
+
+                  
+                  <span class="file-info-divider"></span>
+                  Modified <relative-time datetime="Tue, 15 Dec 2026 21:28:46 &#43;0800"
+                    class="no-wrap">
+                    Tue, 15 Dec 2026 21:28:46 &#43;0800</relative-time>
+                  
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <div class="container-lg px-3 new-discussion-timeline">
+      <div class="repository-content gist-content">
+        <div>
+          <div class="js-gist-file-update-container js-task-list-container file-box">
+            <div id="file-pytest" class="file my-2">
+              <div id="post-header" class="file-header d-flex flex-md-items-center flex-items-start sticky-header" style="z-index: 2">
+                <div class="file-info d-flex flex-md-items-center flex-items-start flex-order-1 flex-auto">
+                  <div class="text-mono f6 flex-auto pr-3 flex-order-2 flex-md-order-1 mt-2 mt-md-0">
+                    
+                    <summary id="toc-toggle" onclick="clickToc()" class="btn btn-octicon m-0 mr-2 p-2">
+                      <svg aria-hidden="true" viewBox="0 0 16 16" height="16" width="16" class="octicon octicon-list-unordered">
+                        <path fill-rule="evenodd" d="M2 4a1 1 0 100-2 1 1 0 000 2zm3.75-1.5a.75.75 0 000 1.5h8.5a.75.75 0 000-1.5h-8.5zm0 5a.75.75 0 000 1.5h8.5a.75.75 0 000-1.5h-8.5zm0 5a.75.75 0 000 1.5h8.5a.75.75 0 000-1.5h-8.5zM3 8a1 1 0 11-2 0 1 1 0 012 0zm-1 6a1 1 0 100-2 1 1 0 000 2z"></path>
+                      </svg>
+                    </summary>
+                    <details-menu class="SelectMenu" id="toc-details" style="display: none;">
+                      <div class="SelectMenu-modal rounded-3 mt-1" style="max-height: 340px;">
+                        <div class="SelectMenu-list SelectMenu-list--borderless p-2" style="overscroll-behavior: contain;" id="toc-list">
+                        </div>
+                      </div>
+                    </details-menu>
+                      6158 Words
+                    
+
+                  </div>
+                  <div class="file-actions flex-order-2 pt-0">
+                    
+                  </div>
+                </div>
+              </div>
+
+
+              <div class="Box-body px-5 pb-5" style="z-index: 1">
+                <article class="markdown-body entry-content container-lg"><h2 id="一次-recv-不等于一个请求">一次 recv 不等于一个请求</h2>
+<p>回显服务器可以假设「读到什么就发什么」，HTTP 不行。TCP 只提供字节流，它不保留发送方的 <code>write</code> 边界，所以服务端一次 <code>recv</code> 读到的内容完全不可控：</p>
+<p><img src="https://cdn.jsdelivr.net/gh/foolwei-code/pictureBed@main/images/20261215212022525.png" alt=""></p>
+<ul>
+<li><strong>半包</strong>：请求只到了前一半（比如只收到 <code>GET /hello.txt HT</code>），剩下的要等下一次 <code>EPOLLIN</code>。</li>
+<li><strong>粘包</strong>：客户端流水线连发两个请求，一次 <code>recv</code> 把两个都读进来了。</li>
+<li><strong>跨包切在任意位置</strong>：连 <code>\r\n</code> 这两个字节都可能被拆到两次 <code>recv</code> 里（第一个包以 <code>\r</code> 结尾，第二个包以 <code>\n</code> 开头）。</li>
+</ul>
+<p>所以解析器不能写成「读一次、按行 split、处理」，只能写成<strong>状态机</strong>：把数据累积在 <code>read_buf</code> 里，每次有新数据就从头把状态往前推；推不动了（数据不够）就返回 <code>NO_REQUEST</code>，等下一次 <code>EPOLLIN</code> 再推。</p>
+<h2 id="三个游标read_idxchecked_idxstart_line">三个游标：read_idx、checked_idx、start_line</h2>
+<p><code>http_conn_t</code> 的读缓冲区有三个下标：</p>
+<table>
+  <thead>
+      <tr>
+          <th>游标</th>
+          <th>含义</th>
+          <th>谁在动它</th>
+      </tr>
+  </thead>
+  <tbody>
+      <tr>
+          <td><code>read_idx</code></td>
+          <td><code>read_buf</code> 中已有数据的末尾（有效字节数）</td>
+          <td><code>read_callback</code> 里 <code>recv</code> 之后加上读到的字节数</td>
+      </tr>
+      <tr>
+          <td><code>checked_idx</code></td>
+          <td>解析器当前扫描到的位置</td>
+          <td><code>parse_line</code> 逐字节前移；解析完一行后等于下一行的起点</td>
+      </tr>
+      <tr>
+          <td><code>start_line</code></td>
+          <td>当前这一行在缓冲区里的起点</td>
+          <td>每取出一行后，设为新的 <code>checked_idx</code></td>
+      </tr>
+  </tbody>
+</table>
+<p><code>recv</code> 永远往 <code>read_buf + read_idx</code> 追加，解析器永远从 <code>checked_idx</code> 往后看，互不干扰。这就是「半包」能自然处理的原因：下一次 <code>EPOLLIN</code> 只是让 <code>read_idx</code> 变大，<code>checked_idx</code> 停在原地，接着扫就行。</p>
+<h3 id="parse_line从字节流里切出一行">parse_line：从字节流里切出一行</h3>
+<div class="highlight"><pre tabindex="0" class="chroma"><code class="language-c" data-lang="c"><span class="line"><span class="cl"><span class="cm">/* 从 read_buf 的 checked_idx 处取出一行，成功时把行尾的 \r\n 替换成两个 &#39;\0&#39; */</span>
+</span></span><span class="line"><span class="cl"><span class="k">static</span> <span class="n">LINE_STATUS</span> <span class="nf">parse_line</span><span class="p">(</span><span class="kt">http_conn_t</span> <span class="o">*</span><span class="n">conn</span><span class="p">)</span> <span class="p">{</span>
+</span></span><span class="line"><span class="cl">  <span class="kt">char</span> <span class="n">ch</span><span class="p">;</span>
+</span></span><span class="line"><span class="cl">  <span class="k">for</span> <span class="p">(;</span> <span class="n">conn</span><span class="o">-&gt;</span><span class="n">checked_idx</span> <span class="o">&lt;</span> <span class="n">conn</span><span class="o">-&gt;</span><span class="n">read_idx</span><span class="p">;</span> <span class="o">++</span><span class="n">conn</span><span class="o">-&gt;</span><span class="n">checked_idx</span><span class="p">)</span> <span class="p">{</span>
+</span></span><span class="line"><span class="cl">    <span class="n">ch</span> <span class="o">=</span> <span class="n">conn</span><span class="o">-&gt;</span><span class="n">read_buf</span><span class="p">[</span><span class="n">conn</span><span class="o">-&gt;</span><span class="n">checked_idx</span><span class="p">];</span>
+</span></span><span class="line"><span class="cl">    <span class="k">if</span> <span class="p">(</span><span class="n">ch</span> <span class="o">==</span> <span class="sc">&#39;\r&#39;</span><span class="p">)</span> <span class="p">{</span>
+</span></span><span class="line"><span class="cl">      <span class="k">if</span> <span class="p">(</span><span class="n">conn</span><span class="o">-&gt;</span><span class="n">checked_idx</span> <span class="o">+</span> <span class="mi">1</span> <span class="o">==</span> <span class="n">conn</span><span class="o">-&gt;</span><span class="n">read_idx</span><span class="p">)</span> <span class="k">return</span> <span class="n">LINE_OPEN</span><span class="p">;</span> <span class="cm">/* 只收到 \r，等 \n */</span>
+</span></span><span class="line"><span class="cl">      <span class="k">if</span> <span class="p">(</span><span class="n">conn</span><span class="o">-&gt;</span><span class="n">read_buf</span><span class="p">[</span><span class="n">conn</span><span class="o">-&gt;</span><span class="n">checked_idx</span> <span class="o">+</span> <span class="mi">1</span><span class="p">]</span> <span class="o">==</span> <span class="sc">&#39;\n&#39;</span><span class="p">)</span> <span class="p">{</span>
+</span></span><span class="line"><span class="cl">        <span class="n">conn</span><span class="o">-&gt;</span><span class="n">read_buf</span><span class="p">[</span><span class="n">conn</span><span class="o">-&gt;</span><span class="n">checked_idx</span><span class="o">++</span><span class="p">]</span> <span class="o">=</span> <span class="sc">&#39;\0&#39;</span><span class="p">;</span>
+</span></span><span class="line"><span class="cl">        <span class="n">conn</span><span class="o">-&gt;</span><span class="n">read_buf</span><span class="p">[</span><span class="n">conn</span><span class="o">-&gt;</span><span class="n">checked_idx</span><span class="o">++</span><span class="p">]</span> <span class="o">=</span> <span class="sc">&#39;\0&#39;</span><span class="p">;</span>
+</span></span><span class="line"><span class="cl">        <span class="k">return</span> <span class="n">LINE_OK</span><span class="p">;</span>
+</span></span><span class="line"><span class="cl">      <span class="p">}</span>
+</span></span><span class="line"><span class="cl">      <span class="k">return</span> <span class="n">LINE_BAD</span><span class="p">;</span> <span class="cm">/* 单独的 \r，不合法 */</span>
+</span></span><span class="line"><span class="cl">    <span class="p">}</span> <span class="k">else</span> <span class="k">if</span> <span class="p">(</span><span class="n">ch</span> <span class="o">==</span> <span class="sc">&#39;\n&#39;</span><span class="p">)</span> <span class="p">{</span>
+</span></span><span class="line"><span class="cl">      <span class="k">if</span> <span class="p">(</span><span class="n">conn</span><span class="o">-&gt;</span><span class="n">checked_idx</span> <span class="o">&gt;</span> <span class="mi">0</span> <span class="o">&amp;&amp;</span> <span class="n">conn</span><span class="o">-&gt;</span><span class="n">read_buf</span><span class="p">[</span><span class="n">conn</span><span class="o">-&gt;</span><span class="n">checked_idx</span> <span class="o">-</span> <span class="mi">1</span><span class="p">]</span> <span class="o">==</span> <span class="sc">&#39;\r&#39;</span><span class="p">)</span> <span class="p">{</span>
+</span></span><span class="line"><span class="cl">        <span class="n">conn</span><span class="o">-&gt;</span><span class="n">read_buf</span><span class="p">[</span><span class="n">conn</span><span class="o">-&gt;</span><span class="n">checked_idx</span> <span class="o">-</span> <span class="mi">1</span><span class="p">]</span> <span class="o">=</span> <span class="sc">&#39;\0&#39;</span><span class="p">;</span>
+</span></span><span class="line"><span class="cl">        <span class="n">conn</span><span class="o">-&gt;</span><span class="n">read_buf</span><span class="p">[</span><span class="n">conn</span><span class="o">-&gt;</span><span class="n">checked_idx</span><span class="o">++</span><span class="p">]</span> <span class="o">=</span> <span class="sc">&#39;\0&#39;</span><span class="p">;</span>
+</span></span><span class="line"><span class="cl">        <span class="k">return</span> <span class="n">LINE_OK</span><span class="p">;</span>
+</span></span><span class="line"><span class="cl">      <span class="p">}</span>
+</span></span><span class="line"><span class="cl">      <span class="k">return</span> <span class="n">LINE_BAD</span><span class="p">;</span> <span class="cm">/* 单独的 \n，不合法 */</span>
+</span></span><span class="line"><span class="cl">    <span class="p">}</span>
+</span></span><span class="line"><span class="cl">  <span class="p">}</span>
+</span></span><span class="line"><span class="cl">  <span class="k">return</span> <span class="n">LINE_OPEN</span><span class="p">;</span> <span class="cm">/* 还没收到行尾 */</span>
+</span></span><span class="line"><span class="cl"><span class="p">}</span>
+</span></span></code></pre></div><p>三个返回值：</p>
+<ul>
+<li><code>LINE_OK</code>：成功切出一行。注意它把 <code>\r</code> 和 <code>\n</code> <strong>原地替换成两个 <code>'\0'</code></strong>，并且 <code>checked_idx</code> 往后跳过这两个字节。这样这一行就成了一个 C 字符串，调用方直接当 <code>char *</code> 用，不需要拷贝，也不需要手动补结束符。</li>
+<li><code>LINE_OPEN</code>：还没遇到行尾，数据不够，回去等下一次 <code>EPOLLIN</code>。<strong>注意 <code>checked_idx</code> 停在当前位置没动</strong>，下次进来从断点继续扫，不会重复扫描。</li>
+<li><code>LINE_BAD</code>：遇到了单独的 <code>\r</code> 或单独的 <code>\n</code>（前一字节不是 <code>\r</code>）。HTTP 规定行尾必须是 CRLF，这种情况直接 <code>400</code>。</li>
+</ul>
+<p>有个细节容易写错：<code>\n</code> 分支里判断「前一字节是不是 <code>\r</code>」要写 <code>conn-&gt;checked_idx &gt; 0</code>。原始代码写的是 <code>conn-&gt;checked_idx &gt; 1</code>，当请求行以 <code>\n</code> 结尾且 <code>checked_idx == 1</code> 时会误判；虽然这种情况本身也是非法行（缺 <code>\r</code>），但条件写错会让边界行为变得不可预测。</p>
+<p>还有一个容易忽略的点：<strong>切出来的行和缓冲区是共享内存的</strong>。<code>text = &amp;conn-&gt;read_buf[conn-&gt;start_line]</code> 不是拷贝，解析函数里的 <code>*p++ = '\0'</code> 会直接改写 <code>read_buf</code>。所以 <code>parse_line</code> 必须保证「已经解析过的字节不会再被需要」——这就是为什么 <code>start_line</code> 每行都要前移。</p>
+<h2 id="主状态机这一行是什么">主状态机：这一行是什么</h2>
+<p><code>process_read</code> 是驱动层：反复调 <code>parse_line</code> 取行，再按 <code>check_state</code> 分发给对应的解析函数：</p>
+<div class="highlight"><pre tabindex="0" class="chroma"><code class="language-c" data-lang="c"><span class="line"><span class="cl"><span class="cm">/* FSM 主循环：反复取行，按 check_state 分发；返回 NO_REQUEST 表示还要继续读 */</span>
+</span></span><span class="line"><span class="cl"><span class="k">static</span> <span class="n">HTTP_CODE</span> <span class="nf">process_read</span><span class="p">(</span><span class="kt">http_conn_t</span> <span class="o">*</span><span class="n">conn</span><span class="p">)</span> <span class="p">{</span>
+</span></span><span class="line"><span class="cl">  <span class="k">while</span> <span class="p">(</span><span class="mi">1</span><span class="p">)</span> <span class="p">{</span>
+</span></span><span class="line"><span class="cl">    <span class="k">if</span> <span class="p">(</span><span class="n">conn</span><span class="o">-&gt;</span><span class="n">check_state</span> <span class="o">==</span> <span class="n">CHECK_STATE_CONTENT</span><span class="p">)</span> <span class="p">{</span>
+</span></span><span class="line"><span class="cl">      <span class="cm">/* 请求体可能是二进制，不能按行解析，只按长度判断 */</span>
+</span></span><span class="line"><span class="cl">      <span class="k">return</span> <span class="nf">parse_content</span><span class="p">(</span><span class="n">conn</span><span class="p">);</span>
+</span></span><span class="line"><span class="cl">    <span class="p">}</span>
+</span></span><span class="line"><span class="cl">
+</span></span><span class="line"><span class="cl">    <span class="n">LINE_STATUS</span> <span class="n">line_status</span> <span class="o">=</span> <span class="nf">parse_line</span><span class="p">(</span><span class="n">conn</span><span class="p">);</span>
+</span></span><span class="line"><span class="cl">    <span class="k">if</span> <span class="p">(</span><span class="n">line_status</span> <span class="o">==</span> <span class="n">LINE_BAD</span><span class="p">)</span> <span class="k">return</span> <span class="n">BAD_REQUEST</span><span class="p">;</span>
+</span></span><span class="line"><span class="cl">    <span class="k">if</span> <span class="p">(</span><span class="n">line_status</span> <span class="o">==</span> <span class="n">LINE_OPEN</span><span class="p">)</span> <span class="k">return</span> <span class="n">NO_REQUEST</span><span class="p">;</span> <span class="cm">/* 这一行还没收全 */</span>
+</span></span><span class="line"><span class="cl">
+</span></span><span class="line"><span class="cl">    <span class="kt">char</span> <span class="o">*</span><span class="n">text</span> <span class="o">=</span> <span class="o">&amp;</span><span class="n">conn</span><span class="o">-&gt;</span><span class="n">read_buf</span><span class="p">[</span><span class="n">conn</span><span class="o">-&gt;</span><span class="n">start_line</span><span class="p">];</span>
+</span></span><span class="line"><span class="cl">    <span class="n">conn</span><span class="o">-&gt;</span><span class="n">start_line</span> <span class="o">=</span> <span class="n">conn</span><span class="o">-&gt;</span><span class="n">checked_idx</span><span class="p">;</span>
+</span></span><span class="line"><span class="cl">
+</span></span><span class="line"><span class="cl">    <span class="n">HTTP_CODE</span> <span class="n">ret</span> <span class="o">=</span> <span class="n">NO_REQUEST</span><span class="p">;</span>
+</span></span><span class="line"><span class="cl">    <span class="k">switch</span> <span class="p">(</span><span class="n">conn</span><span class="o">-&gt;</span><span class="n">check_state</span><span class="p">)</span> <span class="p">{</span>
+</span></span><span class="line"><span class="cl">      <span class="k">case</span> <span class="nl">CHECK_STATE_REQUESTLINE</span><span class="p">:</span>
+</span></span><span class="line"><span class="cl">        <span class="n">ret</span> <span class="o">=</span> <span class="nf">parse_request_line</span><span class="p">(</span><span class="n">conn</span><span class="p">,</span> <span class="n">text</span><span class="p">);</span>
+</span></span><span class="line"><span class="cl">        <span class="k">if</span> <span class="p">(</span><span class="n">ret</span> <span class="o">!=</span> <span class="n">NO_REQUEST</span><span class="p">)</span> <span class="k">return</span> <span class="n">ret</span><span class="p">;</span>
+</span></span><span class="line"><span class="cl">        <span class="k">break</span><span class="p">;</span>
+</span></span><span class="line"><span class="cl">      <span class="k">case</span> <span class="nl">CHECK_STATE_HEADER</span><span class="p">:</span>
+</span></span><span class="line"><span class="cl">        <span class="n">ret</span> <span class="o">=</span> <span class="nf">parse_headers</span><span class="p">(</span><span class="n">conn</span><span class="p">,</span> <span class="n">text</span><span class="p">);</span>
+</span></span><span class="line"><span class="cl">        <span class="k">if</span> <span class="p">(</span><span class="n">ret</span> <span class="o">!=</span> <span class="n">NO_REQUEST</span><span class="p">)</span> <span class="k">return</span> <span class="n">ret</span><span class="p">;</span>
+</span></span><span class="line"><span class="cl">        <span class="k">break</span><span class="p">;</span>
+</span></span><span class="line"><span class="cl">      <span class="k">default</span><span class="o">:</span>
+</span></span><span class="line"><span class="cl">        <span class="k">return</span> <span class="n">BAD_REQUEST</span><span class="p">;</span>
+</span></span><span class="line"><span class="cl">    <span class="p">}</span>
+</span></span><span class="line"><span class="cl">  <span class="p">}</span>
+</span></span><span class="line"><span class="cl"><span class="p">}</span>
+</span></span></code></pre></div><p><img src="https://cdn.jsdelivr.net/gh/foolwei-code/pictureBed@main/images/20261215212033112.png" alt=""></p>
+<p>两层状态机的分工：</p>
+<ul>
+<li><strong>行状态机（<code>parse_line</code>）</strong>：只关心「哪里是一行的结束」，产出 <code>LINE_OK / LINE_OPEN / LINE_BAD</code>。</li>
+<li><strong>主状态机（<code>process_read</code> + <code>check_state</code>）</strong>：关心「这一行的语义」，产出 <code>HTTP_CODE</code>。</li>
+</ul>
+<p>主状态机只有三个状态：<code>CHECK_STATE_REQUESTLINE</code> → <code>CHECK_STATE_HEADER</code> → <code>CHECK_STATE_CONTENT</code>。前两个按行推进（每取一行，<code>parse_request_line</code> 或 <code>parse_headers</code> 返回 <code>NO_REQUEST</code>，循环继续取下一行）；到了 <code>CHECK_STATE_CONTENT</code> <strong>不再走 <code>parse_line</code></strong>，直接按 <code>Content-Length</code> 数字节——因为请求体可能是二进制，里面出现 <code>\r\n</code> 或单独的 <code>\n</code> 都是正常数据，不能当行尾。</p>
+<p>这里还有个循环设计的细节：<strong>每取一行，<code>start_line</code> 立刻更新为新的 <code>checked_idx</code></strong>。这样即使 <code>parse_headers</code> 返回 <code>NO_REQUEST</code> 继续取下一行，下一行的起点也是对的；而如果 <code>parse_headers</code> 返回了 <code>FULL_REQUEST</code>，<code>checked_idx</code> 正好停在空行之后、请求体开始的位置，<code>body_offset</code> 就能直接用。</p>
+<h2 id="请求行method-sp-url-sp-version">请求行：METHOD SP URL SP VERSION</h2>
+<div class="highlight"><pre tabindex="0" class="chroma"><code class="language-c" data-lang="c"><span class="line"><span class="cl"><span class="cm">/* 解析请求行：METHOD SP URL SP VERSION CRLF */</span>
+</span></span><span class="line"><span class="cl"><span class="k">static</span> <span class="n">HTTP_CODE</span> <span class="nf">parse_request_line</span><span class="p">(</span><span class="kt">http_conn_t</span> <span class="o">*</span><span class="n">conn</span><span class="p">,</span> <span class="kt">char</span> <span class="o">*</span><span class="n">text</span><span class="p">)</span> <span class="p">{</span>
+</span></span><span class="line"><span class="cl">  <span class="kt">char</span> <span class="o">*</span><span class="n">p</span> <span class="o">=</span> <span class="n">text</span><span class="p">;</span>
+</span></span><span class="line"><span class="cl">
+</span></span><span class="line"><span class="cl">  <span class="cm">/* 方法 */</span>
+</span></span><span class="line"><span class="cl">  <span class="k">while</span> <span class="p">(</span><span class="o">*</span><span class="n">p</span> <span class="o">&amp;&amp;</span> <span class="o">*</span><span class="n">p</span> <span class="o">!=</span> <span class="sc">&#39; &#39;</span> <span class="o">&amp;&amp;</span> <span class="o">*</span><span class="n">p</span> <span class="o">!=</span> <span class="sc">&#39;\t&#39;</span><span class="p">)</span> <span class="n">p</span><span class="o">++</span><span class="p">;</span>
+</span></span><span class="line"><span class="cl">  <span class="k">if</span> <span class="p">(</span><span class="o">*</span><span class="n">p</span> <span class="o">==</span> <span class="sc">&#39;\0&#39;</span><span class="p">)</span> <span class="k">return</span> <span class="n">BAD_REQUEST</span><span class="p">;</span>
+</span></span><span class="line"><span class="cl">  <span class="o">*</span><span class="n">p</span><span class="o">++</span> <span class="o">=</span> <span class="sc">&#39;\0&#39;</span><span class="p">;</span>
+</span></span><span class="line"><span class="cl">  <span class="n">conn</span><span class="o">-&gt;</span><span class="n">method</span> <span class="o">=</span> <span class="n">text</span><span class="p">;</span>
+</span></span><span class="line"><span class="cl">
+</span></span><span class="line"><span class="cl">  <span class="cm">/* URL */</span>
+</span></span><span class="line"><span class="cl">  <span class="k">while</span> <span class="p">(</span><span class="o">*</span><span class="n">p</span> <span class="o">==</span> <span class="sc">&#39; &#39;</span> <span class="o">||</span> <span class="o">*</span><span class="n">p</span> <span class="o">==</span> <span class="sc">&#39;\t&#39;</span><span class="p">)</span> <span class="n">p</span><span class="o">++</span><span class="p">;</span>
+</span></span><span class="line"><span class="cl">  <span class="k">if</span> <span class="p">(</span><span class="o">*</span><span class="n">p</span> <span class="o">==</span> <span class="sc">&#39;\0&#39;</span><span class="p">)</span> <span class="k">return</span> <span class="n">BAD_REQUEST</span><span class="p">;</span>
+</span></span><span class="line"><span class="cl">  <span class="n">conn</span><span class="o">-&gt;</span><span class="n">url</span> <span class="o">=</span> <span class="n">p</span><span class="p">;</span>
+</span></span><span class="line"><span class="cl">  <span class="k">while</span> <span class="p">(</span><span class="o">*</span><span class="n">p</span> <span class="o">&amp;&amp;</span> <span class="o">*</span><span class="n">p</span> <span class="o">!=</span> <span class="sc">&#39; &#39;</span> <span class="o">&amp;&amp;</span> <span class="o">*</span><span class="n">p</span> <span class="o">!=</span> <span class="sc">&#39;\t&#39;</span><span class="p">)</span> <span class="n">p</span><span class="o">++</span><span class="p">;</span>
+</span></span><span class="line"><span class="cl">  <span class="k">if</span> <span class="p">(</span><span class="o">*</span><span class="n">p</span> <span class="o">==</span> <span class="sc">&#39;\0&#39;</span><span class="p">)</span> <span class="k">return</span> <span class="n">BAD_REQUEST</span><span class="p">;</span> <span class="cm">/* 缺少版本号 */</span>
+</span></span><span class="line"><span class="cl">  <span class="o">*</span><span class="n">p</span><span class="o">++</span> <span class="o">=</span> <span class="sc">&#39;\0&#39;</span><span class="p">;</span>
+</span></span><span class="line"><span class="cl">
+</span></span><span class="line"><span class="cl">  <span class="cm">/* 版本 */</span>
+</span></span><span class="line"><span class="cl">  <span class="k">while</span> <span class="p">(</span><span class="o">*</span><span class="n">p</span> <span class="o">==</span> <span class="sc">&#39; &#39;</span> <span class="o">||</span> <span class="o">*</span><span class="n">p</span> <span class="o">==</span> <span class="sc">&#39;\t&#39;</span><span class="p">)</span> <span class="n">p</span><span class="o">++</span><span class="p">;</span>
+</span></span><span class="line"><span class="cl">  <span class="k">if</span> <span class="p">(</span><span class="o">*</span><span class="n">p</span> <span class="o">==</span> <span class="sc">&#39;\0&#39;</span><span class="p">)</span> <span class="k">return</span> <span class="n">BAD_REQUEST</span><span class="p">;</span>
+</span></span><span class="line"><span class="cl">  <span class="k">if</span> <span class="p">(</span><span class="nf">strpbrk</span><span class="p">(</span><span class="n">p</span><span class="p">,</span> <span class="s">&#34; </span><span class="se">\t</span><span class="s">&#34;</span><span class="p">)</span> <span class="o">!=</span> <span class="nb">NULL</span><span class="p">)</span> <span class="k">return</span> <span class="n">BAD_REQUEST</span><span class="p">;</span> <span class="cm">/* 版本号后面还有多余字段 */</span>
+</span></span><span class="line"><span class="cl">  <span class="n">conn</span><span class="o">-&gt;</span><span class="n">version</span> <span class="o">=</span> <span class="n">p</span><span class="p">;</span>
+</span></span><span class="line"><span class="cl">
+</span></span><span class="line"><span class="cl">  <span class="k">if</span> <span class="p">(</span><span class="nf">strcasecmp</span><span class="p">(</span><span class="n">conn</span><span class="o">-&gt;</span><span class="n">method</span><span class="p">,</span> <span class="s">&#34;GET&#34;</span><span class="p">)</span> <span class="o">!=</span> <span class="mi">0</span> <span class="o">&amp;&amp;</span> <span class="nf">strcasecmp</span><span class="p">(</span><span class="n">conn</span><span class="o">-&gt;</span><span class="n">method</span><span class="p">,</span> <span class="s">&#34;HEAD&#34;</span><span class="p">)</span> <span class="o">!=</span> <span class="mi">0</span> <span class="o">&amp;&amp;</span>
+</span></span><span class="line"><span class="cl">      <span class="nf">strcasecmp</span><span class="p">(</span><span class="n">conn</span><span class="o">-&gt;</span><span class="n">method</span><span class="p">,</span> <span class="s">&#34;POST&#34;</span><span class="p">)</span> <span class="o">!=</span> <span class="mi">0</span><span class="p">)</span> <span class="p">{</span>
+</span></span><span class="line"><span class="cl">    <span class="k">return</span> <span class="n">METHOD_NOT_ALLOWED</span><span class="p">;</span>
+</span></span><span class="line"><span class="cl">  <span class="p">}</span>
+</span></span><span class="line"><span class="cl">
+</span></span><span class="line"><span class="cl">  <span class="k">if</span> <span class="p">(</span><span class="nf">strcasecmp</span><span class="p">(</span><span class="n">conn</span><span class="o">-&gt;</span><span class="n">version</span><span class="p">,</span> <span class="s">&#34;HTTP/1.1&#34;</span><span class="p">)</span> <span class="o">==</span> <span class="mi">0</span><span class="p">)</span> <span class="p">{</span>
+</span></span><span class="line"><span class="cl">    <span class="n">conn</span><span class="o">-&gt;</span><span class="n">http_minor</span> <span class="o">=</span> <span class="mi">1</span><span class="p">;</span>
+</span></span><span class="line"><span class="cl">  <span class="p">}</span> <span class="k">else</span> <span class="k">if</span> <span class="p">(</span><span class="nf">strcasecmp</span><span class="p">(</span><span class="n">conn</span><span class="o">-&gt;</span><span class="n">version</span><span class="p">,</span> <span class="s">&#34;HTTP/1.0&#34;</span><span class="p">)</span> <span class="o">==</span> <span class="mi">0</span><span class="p">)</span> <span class="p">{</span>
+</span></span><span class="line"><span class="cl">    <span class="n">conn</span><span class="o">-&gt;</span><span class="n">http_minor</span> <span class="o">=</span> <span class="mi">0</span><span class="p">;</span>
+</span></span><span class="line"><span class="cl">  <span class="p">}</span> <span class="k">else</span> <span class="p">{</span>
+</span></span><span class="line"><span class="cl">    <span class="k">return</span> <span class="n">VERSION_NOT_SUPPORTED</span><span class="p">;</span>
+</span></span><span class="line"><span class="cl">  <span class="p">}</span>
+</span></span><span class="line"><span class="cl">  <span class="cm">/* HTTP/1.1 默认长连接，HTTP/1.0 默认短连接，后面的 Connection 头可以覆盖 */</span>
+</span></span><span class="line"><span class="cl">  <span class="n">conn</span><span class="o">-&gt;</span><span class="n">keep_alive</span> <span class="o">=</span> <span class="p">(</span><span class="n">conn</span><span class="o">-&gt;</span><span class="n">http_minor</span> <span class="o">==</span> <span class="mi">1</span><span class="p">);</span>
+</span></span><span class="line"><span class="cl">
+</span></span><span class="line"><span class="cl">  <span class="cm">/* 绝对 URI（代理风格）：http://host/path → 只保留路径 */</span>
+</span></span><span class="line"><span class="cl">  <span class="k">if</span> <span class="p">(</span><span class="nf">strncasecmp</span><span class="p">(</span><span class="n">conn</span><span class="o">-&gt;</span><span class="n">url</span><span class="p">,</span> <span class="s">&#34;http://&#34;</span><span class="p">,</span> <span class="mi">7</span><span class="p">)</span> <span class="o">==</span> <span class="mi">0</span><span class="p">)</span> <span class="p">{</span>
+</span></span><span class="line"><span class="cl">    <span class="kt">char</span> <span class="o">*</span><span class="n">slash</span> <span class="o">=</span> <span class="nf">strchr</span><span class="p">(</span><span class="n">conn</span><span class="o">-&gt;</span><span class="n">url</span> <span class="o">+</span> <span class="mi">7</span><span class="p">,</span> <span class="sc">&#39;/&#39;</span><span class="p">);</span>
+</span></span><span class="line"><span class="cl">    <span class="n">conn</span><span class="o">-&gt;</span><span class="n">url</span> <span class="o">=</span> <span class="n">slash</span> <span class="o">?</span> <span class="nl">slash</span> <span class="p">:</span> <span class="s">&#34;/&#34;</span><span class="p">;</span>
+</span></span><span class="line"><span class="cl">  <span class="p">}</span>
+</span></span><span class="line"><span class="cl">  <span class="k">if</span> <span class="p">(</span><span class="n">conn</span><span class="o">-&gt;</span><span class="n">url</span><span class="p">[</span><span class="mi">0</span><span class="p">]</span> <span class="o">!=</span> <span class="sc">&#39;/&#39;</span><span class="p">)</span> <span class="k">return</span> <span class="n">BAD_REQUEST</span><span class="p">;</span>
+</span></span><span class="line"><span class="cl">
+</span></span><span class="line"><span class="cl">  <span class="cm">/* 去掉查询串（? 及其后面的内容） */</span>
+</span></span><span class="line"><span class="cl">  <span class="kt">char</span> <span class="o">*</span><span class="n">query</span> <span class="o">=</span> <span class="nf">strchr</span><span class="p">(</span><span class="n">conn</span><span class="o">-&gt;</span><span class="n">url</span><span class="p">,</span> <span class="sc">&#39;?&#39;</span><span class="p">);</span>
+</span></span><span class="line"><span class="cl">  <span class="k">if</span> <span class="p">(</span><span class="n">query</span><span class="p">)</span> <span class="o">*</span><span class="n">query</span> <span class="o">=</span> <span class="sc">&#39;\0&#39;</span><span class="p">;</span>
+</span></span><span class="line"><span class="cl">
+</span></span><span class="line"><span class="cl">  <span class="cm">/* 百分号解码；解码后可能产生新的 &#39;..&#39; 或 &#39;/&#39;，所以解码后由 do_request 统一检查 */</span>
+</span></span><span class="line"><span class="cl">  <span class="k">if</span> <span class="p">(</span><span class="nf">url_decode</span><span class="p">(</span><span class="n">conn</span><span class="o">-&gt;</span><span class="n">url</span><span class="p">)</span> <span class="o">!=</span> <span class="mi">0</span><span class="p">)</span> <span class="k">return</span> <span class="n">BAD_REQUEST</span><span class="p">;</span>
+</span></span><span class="line"><span class="cl">
+</span></span><span class="line"><span class="cl">  <span class="n">conn</span><span class="o">-&gt;</span><span class="n">check_state</span> <span class="o">=</span> <span class="n">CHECK_STATE_HEADER</span><span class="p">;</span>
+</span></span><span class="line"><span class="cl">  <span class="k">return</span> <span class="n">NO_REQUEST</span><span class="p">;</span>
+</span></span><span class="line"><span class="cl"><span class="p">}</span>
+</span></span></code></pre></div><p>按顺序看几个要点：</p>
+<ol>
+<li><strong>三段切分</strong>：用「找空格 → 写 <code>\0</code> → 跳过空白」的循环，每段原地变成独立字符串。版本号后面还有空格（比如 <code>HTTP/1.1 extra</code>）判 <code>400</code>，防止请求行有垃圾尾巴。</li>
+<li><strong>方法白名单</strong>：不是 GET/HEAD/POST 就返回 <code>METHOD_NOT_ALLOWED</code>（405），而不是笼统的 400。</li>
+<li><strong>版本判断</strong>：只认 <code>HTTP/1.0</code> 和 <code>HTTP/1.1</code>，其他返回 <code>VERSION_NOT_SUPPORTED</code>（505）。<strong>版本在这里就决定了 <code>keep_alive</code> 的默认值</strong>——1.1 默认 1，1.0 默认 0。</li>
+<li><strong>绝对 URI</strong>：<code>GET http://example.com/a HTTP/1.1</code> 是代理风格的请求行，取 <code>http://</code> 之后的第一个 <code>/</code> 作为路径起点；没有 <code>/</code> 就当 <code>/</code>。</li>
+<li><strong>路径必须以 <code>/</code> 开头</strong>：不是就 <code>400</code>。</li>
+<li><strong>查询串和百分号解码</strong>：先切掉 <code>?</code> 之后的内容（<code>/a?x=1</code> → <code>/a</code>），再解码 <code>%XX</code>。顺序不能反：先解码的话，<code>%3F</code> 会被解码成 <code>?</code>，然后被当成查询串切掉——语义就错了。解码放在这里，<code>..</code> 检查放在 <code>do_request</code>，两者都完成后才拼文件路径。</li>
+</ol>
+<h2 id="请求头逐行解析空行结束">请求头：逐行解析，空行结束</h2>
+<div class="highlight"><pre tabindex="0" class="chroma"><code class="language-c" data-lang="c"><span class="line"><span class="cl"><span class="cm">/* 解析一行请求头；空行表示头部结束 */</span>
+</span></span><span class="line"><span class="cl"><span class="k">static</span> <span class="n">HTTP_CODE</span> <span class="nf">parse_headers</span><span class="p">(</span><span class="kt">http_conn_t</span> <span class="o">*</span><span class="n">conn</span><span class="p">,</span> <span class="kt">char</span> <span class="o">*</span><span class="n">text</span><span class="p">)</span> <span class="p">{</span>
+</span></span><span class="line"><span class="cl">  <span class="k">if</span> <span class="p">(</span><span class="n">text</span><span class="p">[</span><span class="mi">0</span><span class="p">]</span> <span class="o">==</span> <span class="sc">&#39;\0&#39;</span><span class="p">)</span> <span class="p">{</span> <span class="cm">/* 空行：头部结束 */</span>
+</span></span><span class="line"><span class="cl">    <span class="k">if</span> <span class="p">(</span><span class="n">conn</span><span class="o">-&gt;</span><span class="n">http_minor</span> <span class="o">==</span> <span class="mi">1</span> <span class="o">&amp;&amp;</span> <span class="o">!</span><span class="n">conn</span><span class="o">-&gt;</span><span class="n">has_host</span><span class="p">)</span> <span class="k">return</span> <span class="n">BAD_REQUEST</span><span class="p">;</span> <span class="cm">/* 1.1 必须有 Host */</span>
+</span></span><span class="line"><span class="cl">    <span class="k">if</span> <span class="p">(</span><span class="n">conn</span><span class="o">-&gt;</span><span class="n">content_length</span> <span class="o">&gt;</span> <span class="mi">0</span><span class="p">)</span> <span class="p">{</span>
+</span></span><span class="line"><span class="cl">      <span class="k">if</span> <span class="p">(</span><span class="n">conn</span><span class="o">-&gt;</span><span class="n">content_length</span> <span class="o">&gt;</span> <span class="n">MAX_BODY_SIZE</span><span class="p">)</span> <span class="k">return</span> <span class="n">PAYLOAD_TOO_LARGE</span><span class="p">;</span>
+</span></span><span class="line"><span class="cl">      <span class="n">conn</span><span class="o">-&gt;</span><span class="n">body_offset</span> <span class="o">=</span> <span class="n">conn</span><span class="o">-&gt;</span><span class="n">checked_idx</span><span class="p">;</span> <span class="cm">/* 请求体从这里开始 */</span>
+</span></span><span class="line"><span class="cl">      <span class="n">conn</span><span class="o">-&gt;</span><span class="n">check_state</span> <span class="o">=</span> <span class="n">CHECK_STATE_CONTENT</span><span class="p">;</span>
+</span></span><span class="line"><span class="cl">      <span class="k">return</span> <span class="n">NO_REQUEST</span><span class="p">;</span>
+</span></span><span class="line"><span class="cl">    <span class="p">}</span>
+</span></span><span class="line"><span class="cl">    <span class="n">conn</span><span class="o">-&gt;</span><span class="n">request_len</span> <span class="o">=</span> <span class="n">conn</span><span class="o">-&gt;</span><span class="n">checked_idx</span><span class="p">;</span>
+</span></span><span class="line"><span class="cl">    <span class="k">return</span> <span class="n">FULL_REQUEST</span><span class="p">;</span>
+</span></span><span class="line"><span class="cl">  <span class="p">}</span>
+</span></span><span class="line"><span class="cl">
+</span></span><span class="line"><span class="cl">  <span class="k">if</span> <span class="p">(</span><span class="nf">strncasecmp</span><span class="p">(</span><span class="n">text</span><span class="p">,</span> <span class="s">&#34;Connection:&#34;</span><span class="p">,</span> <span class="mi">11</span><span class="p">)</span> <span class="o">==</span> <span class="mi">0</span><span class="p">)</span> <span class="p">{</span>
+</span></span><span class="line"><span class="cl">    <span class="kt">char</span> <span class="o">*</span><span class="n">value</span> <span class="o">=</span> <span class="n">text</span> <span class="o">+</span> <span class="mi">11</span><span class="p">;</span>
+</span></span><span class="line"><span class="cl">    <span class="n">value</span> <span class="o">+=</span> <span class="nf">strspn</span><span class="p">(</span><span class="n">value</span><span class="p">,</span> <span class="s">&#34; </span><span class="se">\t</span><span class="s">&#34;</span><span class="p">);</span>
+</span></span><span class="line"><span class="cl">    <span class="k">if</span> <span class="p">(</span><span class="nf">strncasecmp</span><span class="p">(</span><span class="n">value</span><span class="p">,</span> <span class="s">&#34;keep-alive&#34;</span><span class="p">,</span> <span class="mi">10</span><span class="p">)</span> <span class="o">==</span> <span class="mi">0</span><span class="p">)</span>
+</span></span><span class="line"><span class="cl">      <span class="n">conn</span><span class="o">-&gt;</span><span class="n">keep_alive</span> <span class="o">=</span> <span class="mi">1</span><span class="p">;</span>
+</span></span><span class="line"><span class="cl">    <span class="k">else</span> <span class="k">if</span> <span class="p">(</span><span class="nf">strncasecmp</span><span class="p">(</span><span class="n">value</span><span class="p">,</span> <span class="s">&#34;close&#34;</span><span class="p">,</span> <span class="mi">5</span><span class="p">)</span> <span class="o">==</span> <span class="mi">0</span><span class="p">)</span>
+</span></span><span class="line"><span class="cl">      <span class="n">conn</span><span class="o">-&gt;</span><span class="n">keep_alive</span> <span class="o">=</span> <span class="mi">0</span><span class="p">;</span>
+</span></span><span class="line"><span class="cl">  <span class="p">}</span> <span class="k">else</span> <span class="k">if</span> <span class="p">(</span><span class="nf">strncasecmp</span><span class="p">(</span><span class="n">text</span><span class="p">,</span> <span class="s">&#34;Content-Length:&#34;</span><span class="p">,</span> <span class="mi">15</span><span class="p">)</span> <span class="o">==</span> <span class="mi">0</span><span class="p">)</span> <span class="p">{</span>
+</span></span><span class="line"><span class="cl">    <span class="kt">char</span> <span class="o">*</span><span class="n">value</span> <span class="o">=</span> <span class="n">text</span> <span class="o">+</span> <span class="mi">15</span><span class="p">;</span>
+</span></span><span class="line"><span class="cl">    <span class="n">value</span> <span class="o">+=</span> <span class="nf">strspn</span><span class="p">(</span><span class="n">value</span><span class="p">,</span> <span class="s">&#34; </span><span class="se">\t</span><span class="s">&#34;</span><span class="p">);</span>
+</span></span><span class="line"><span class="cl">    <span class="kt">char</span> <span class="o">*</span><span class="n">end</span> <span class="o">=</span> <span class="nb">NULL</span><span class="p">;</span>
+</span></span><span class="line"><span class="cl">    <span class="kt">long</span> <span class="n">len</span> <span class="o">=</span> <span class="nf">strtol</span><span class="p">(</span><span class="n">value</span><span class="p">,</span> <span class="o">&amp;</span><span class="n">end</span><span class="p">,</span> <span class="mi">10</span><span class="p">);</span>
+</span></span><span class="line"><span class="cl">    <span class="k">if</span> <span class="p">(</span><span class="n">end</span> <span class="o">==</span> <span class="n">value</span> <span class="o">||</span> <span class="n">len</span> <span class="o">&lt;</span> <span class="mi">0</span> <span class="o">||</span> <span class="n">len</span> <span class="o">&gt;</span> <span class="mi">100000000L</span><span class="p">)</span> <span class="k">return</span> <span class="n">BAD_REQUEST</span><span class="p">;</span>
+</span></span><span class="line"><span class="cl">    <span class="k">while</span> <span class="p">(</span><span class="o">*</span><span class="n">end</span> <span class="o">==</span> <span class="sc">&#39; &#39;</span> <span class="o">||</span> <span class="o">*</span><span class="n">end</span> <span class="o">==</span> <span class="sc">&#39;\t&#39;</span><span class="p">)</span> <span class="n">end</span><span class="o">++</span><span class="p">;</span>
+</span></span><span class="line"><span class="cl">    <span class="k">if</span> <span class="p">(</span><span class="o">*</span><span class="n">end</span> <span class="o">!=</span> <span class="sc">&#39;\0&#39;</span><span class="p">)</span> <span class="k">return</span> <span class="n">BAD_REQUEST</span><span class="p">;</span> <span class="cm">/* 长度后面不能有别的字符 */</span>
+</span></span><span class="line"><span class="cl">    <span class="n">conn</span><span class="o">-&gt;</span><span class="n">content_length</span> <span class="o">=</span> <span class="p">(</span><span class="kt">int</span><span class="p">)</span><span class="n">len</span><span class="p">;</span>
+</span></span><span class="line"><span class="cl">  <span class="p">}</span> <span class="k">else</span> <span class="k">if</span> <span class="p">(</span><span class="nf">strncasecmp</span><span class="p">(</span><span class="n">text</span><span class="p">,</span> <span class="s">&#34;Host:&#34;</span><span class="p">,</span> <span class="mi">5</span><span class="p">)</span> <span class="o">==</span> <span class="mi">0</span><span class="p">)</span> <span class="p">{</span>
+</span></span><span class="line"><span class="cl">    <span class="n">conn</span><span class="o">-&gt;</span><span class="n">has_host</span> <span class="o">=</span> <span class="mi">1</span><span class="p">;</span>
+</span></span><span class="line"><span class="cl">  <span class="p">}</span> <span class="k">else</span> <span class="k">if</span> <span class="p">(</span><span class="nf">strncasecmp</span><span class="p">(</span><span class="n">text</span><span class="p">,</span> <span class="s">&#34;Transfer-Encoding:&#34;</span><span class="p">,</span> <span class="mi">18</span><span class="p">)</span> <span class="o">==</span> <span class="mi">0</span><span class="p">)</span> <span class="p">{</span>
+</span></span><span class="line"><span class="cl">    <span class="k">return</span> <span class="n">NOT_IMPLEMENTED</span><span class="p">;</span> <span class="cm">/* 暂不支持 chunked 请求体 */</span>
+</span></span><span class="line"><span class="cl">  <span class="p">}</span>
+</span></span><span class="line"><span class="cl">  <span class="k">return</span> <span class="n">NO_REQUEST</span><span class="p">;</span>
+</span></span><span class="line"><span class="cl"><span class="p">}</span>
+</span></span></code></pre></div><ul>
+<li><strong>空行是头部结束的标志</strong>。<code>parse_line</code> 已经把空行的 <code>\r\n</code> 替换成了 <code>\0</code>，所以 <code>text[0] == '\0'</code> 就是空行。</li>
+<li><strong>HTTP/1.1 必须有 <code>Host</code></strong>：没见到 <code>Host:</code> 就 <code>400</code>。</li>
+<li><strong><code>Content-Length</code> 严格校验</strong>：用 <code>strtol</code> 而不是 <code>atoi</code>。<code>atoi(&quot;abc&quot;)</code> 返回 0，<code>atoi(&quot;12abc&quot;)</code> 返回 12，都会把非法请求当合法处理；<code>strtol</code> 能拿到 <code>end</code> 指针，<code>end == value</code> 说明不是数字，<code>*end != '\0'</code> 说明后面还有垃圾，全部判 <code>400</code>。另外 <code>len &gt; 100000000L</code> 防溢出（<code>int</code> 存不下更大的值）。</li>
+<li><strong><code>Transfer-Encoding</code> 直接回 501</strong>：chunked 请求体的长度是运行时才知道的（每块带一个十六进制长度前缀），我们的 FSM 只按 <code>Content-Length</code> 切，不支持就明说，而不是错误地解析。</li>
+<li><strong>头部顺序无关、字段名大小写不敏感</strong>：用 <code>strncasecmp</code> 比较前缀，所以 <code>connection:</code>、<code>CONTENT-LENGTH:</code> 都能认；原始代码用 <code>else if</code> 链且值比较用 <code>strcasecmp</code>（要求值完全相等），<code>Connection: keep-alive, Upgrade</code> 这种列表值就识别不了，这里改成前缀匹配。</li>
+</ul>
+<p>空行之后分两种：</p>
+<ul>
+<li><code>content_length &gt; 0</code>：记下 <code>body_offset = checked_idx</code>（此时 <code>checked_idx</code> 正好在空行之后），状态切到 <code>CHECK_STATE_CONTENT</code>，返回 <code>NO_REQUEST</code> 让 <code>process_read</code> 下一次循环去调 <code>parse_content</code>。同时检查 <code>MAX_BODY_SIZE</code>（4KB），超了直接 <code>413</code>。</li>
+<li>没有正文：<code>request_len = checked_idx</code>，返回 <code>FULL_REQUEST</code>。<strong><code>request_len</code> 就是「这个请求一共占了多少字节」</strong>，头部偏移就是空行之后的位置。</li>
+</ul>
+<h2 id="请求体只数长度不按行">请求体：只数长度，不按行</h2>
+<div class="highlight"><pre tabindex="0" class="chroma"><code class="language-c" data-lang="c"><span class="line"><span class="cl"><span class="cm">/* 请求体：只要凑够 Content-Length 字节就算完整 */</span>
+</span></span><span class="line"><span class="cl"><span class="k">static</span> <span class="n">HTTP_CODE</span> <span class="nf">parse_content</span><span class="p">(</span><span class="kt">http_conn_t</span> <span class="o">*</span><span class="n">conn</span><span class="p">)</span> <span class="p">{</span>
+</span></span><span class="line"><span class="cl">  <span class="k">if</span> <span class="p">(</span><span class="n">conn</span><span class="o">-&gt;</span><span class="n">read_idx</span> <span class="o">-</span> <span class="n">conn</span><span class="o">-&gt;</span><span class="n">body_offset</span> <span class="o">&gt;=</span> <span class="n">conn</span><span class="o">-&gt;</span><span class="n">content_length</span><span class="p">)</span> <span class="p">{</span>
+</span></span><span class="line"><span class="cl">    <span class="n">conn</span><span class="o">-&gt;</span><span class="n">request_len</span> <span class="o">=</span> <span class="n">conn</span><span class="o">-&gt;</span><span class="n">body_offset</span> <span class="o">+</span> <span class="n">conn</span><span class="o">-&gt;</span><span class="n">content_length</span><span class="p">;</span>
+</span></span><span class="line"><span class="cl">    <span class="k">return</span> <span class="n">FULL_REQUEST</span><span class="p">;</span>
+</span></span><span class="line"><span class="cl">  <span class="p">}</span>
+</span></span><span class="line"><span class="cl">  <span class="k">return</span> <span class="n">NO_REQUEST</span><span class="p">;</span>
+</span></span><span class="line"><span class="cl"><span class="p">}</span>
+</span></span></code></pre></div><p>两行代码，但有两个关键点：</p>
+<ul>
+<li><strong>不调用 <code>parse_line</code></strong>：请求体是二进制，可能有 <code>\r\n</code>、单独的 <code>\n</code>、<code>\0</code>，按行读必然出错。所以 <code>process_read</code> 在 <code>CHECK_STATE_CONTENT</code> 状态直接走 <code>parse_content</code>，绕过行状态机。</li>
+<li><strong><code>request_len = body_offset + content_length</code></strong>：长连接下，缓冲区里可能还粘着下一个请求，响应发完后要按 <code>request_len</code> 把剩余字节保留下来。</li>
+</ul>
+<p>原始代码的 <code>parse_content</code> 用的是 <code>conn-&gt;read_idx - conn-&gt;checked_idx &gt;= conn-&gt;content_length</code>，并且仍然在 <code>process_read</code> 的 <code>while</code> 循环里先调 <code>parse_line</code>——如果请求体不是以 <code>\r\n</code> 结尾（比如 <code>POST /echo</code> 发 <code>hello</code>），<code>parse_line</code> 返回 <code>LINE_OPEN</code> 直接 <code>break</code>，<code>parse_content</code> 根本执行不到，请求永远解析不出来。这就是「绕过行状态机」必须显式做的原因。</p>
+<h2 id="http_code-与响应的映射">HTTP_CODE 与响应的映射</h2>
+<p>FSM 的返回值 <code>HTTP_CODE</code> 一共有 13 个，每个对应一种响应或一个「继续等」：</p>
+<table>
+  <thead>
+      <tr>
+          <th>HTTP_CODE</th>
+          <th>含义</th>
+          <th>后续动作</th>
+      </tr>
+  </thead>
+  <tbody>
+      <tr>
+          <td><code>NO_REQUEST</code></td>
+          <td>数据不完整</td>
+          <td>什么都不做，回 <code>EPOLLIN</code> 等下一次可读</td>
+      </tr>
+      <tr>
+          <td><code>FULL_REQUEST</code></td>
+          <td>请求完整</td>
+          <td>交给 <code>do_request</code> 定位资源</td>
+      </tr>
+      <tr>
+          <td><code>FILE_REQUEST</code></td>
+          <td>静态文件已 mmap</td>
+          <td><code>process_write</code> 组装 200 + 两块 iovec</td>
+      </tr>
+      <tr>
+          <td><code>ECHO_REQUEST</code></td>
+          <td><code>POST /echo</code></td>
+          <td><code>process_write</code> 组装 200 + 指向 <code>read_buf</code> 的请求体</td>
+      </tr>
+      <tr>
+          <td><code>BAD_REQUEST</code></td>
+          <td>语法错误</td>
+          <td>400，回完关连接</td>
+      </tr>
+      <tr>
+          <td><code>FORBIDDEN_REQUEST</code></td>
+          <td>拒绝访问</td>
+          <td>403</td>
+      </tr>
+      <tr>
+          <td><code>NO_RESOURCE</code></td>
+          <td>文件不存在</td>
+          <td>404</td>
+      </tr>
+      <tr>
+          <td><code>METHOD_NOT_ALLOWED</code></td>
+          <td>方法不支持</td>
+          <td>405</td>
+      </tr>
+      <tr>
+          <td><code>PAYLOAD_TOO_LARGE</code></td>
+          <td>正文超过 4KB</td>
+          <td>413，回完关连接</td>
+      </tr>
+      <tr>
+          <td><code>HEADER_TOO_LARGE</code></td>
+          <td>头部塞满缓冲区</td>
+          <td>431，回完关连接</td>
+      </tr>
+      <tr>
+          <td><code>INTERNAL_ERROR</code></td>
+          <td>open/mmap 失败</td>
+          <td>500，回完关连接</td>
+      </tr>
+      <tr>
+          <td><code>NOT_IMPLEMENTED</code></td>
+          <td>chunked 等</td>
+          <td>501，回完关连接</td>
+      </tr>
+      <tr>
+          <td><code>VERSION_NOT_SUPPORTED</code></td>
+          <td>非 1.0/1.1</td>
+          <td>505，回完关连接</td>
+      </tr>
+  </tbody>
+</table>
+<p><code>process_request</code> 把「继续等」和「出错要关连接」两件事处理掉：</p>
+<div class="highlight"><pre tabindex="0" class="chroma"><code class="language-c" data-lang="c"><span class="line"><span class="cl"><span class="k">static</span> <span class="kt">void</span> <span class="nf">process_request</span><span class="p">(</span><span class="kt">http_conn_t</span> <span class="o">*</span><span class="n">conn</span><span class="p">)</span> <span class="p">{</span>
+</span></span><span class="line"><span class="cl">  <span class="n">HTTP_CODE</span> <span class="n">ret</span> <span class="o">=</span> <span class="nf">process_read</span><span class="p">(</span><span class="n">conn</span><span class="p">);</span>
+</span></span><span class="line"><span class="cl">
+</span></span><span class="line"><span class="cl">  <span class="k">if</span> <span class="p">(</span><span class="n">ret</span> <span class="o">==</span> <span class="n">NO_REQUEST</span><span class="p">)</span> <span class="p">{</span>
+</span></span><span class="line"><span class="cl">    <span class="k">if</span> <span class="p">(</span><span class="n">conn</span><span class="o">-&gt;</span><span class="n">read_idx</span> <span class="o">&gt;=</span> <span class="n">READ_BUF_SIZE</span><span class="p">)</span> <span class="p">{</span>
+</span></span><span class="line"><span class="cl">      <span class="cm">/* 缓冲区都塞满了还没解析出完整请求：头部太大 */</span>
+</span></span><span class="line"><span class="cl">      <span class="n">conn</span><span class="o">-&gt;</span><span class="n">keep_alive</span> <span class="o">=</span> <span class="mi">0</span><span class="p">;</span>
+</span></span><span class="line"><span class="cl">      <span class="nf">process_write</span><span class="p">(</span><span class="n">conn</span><span class="p">,</span> <span class="n">HEADER_TOO_LARGE</span><span class="p">);</span>
+</span></span><span class="line"><span class="cl">      <span class="nf">epoll_mod</span><span class="p">(</span><span class="n">conn</span><span class="o">-&gt;</span><span class="n">fd</span><span class="p">,</span> <span class="n">EPOLLOUT</span><span class="p">,</span> <span class="n">conn</span><span class="p">);</span>
+</span></span><span class="line"><span class="cl">    <span class="p">}</span>
+</span></span><span class="line"><span class="cl">    <span class="k">return</span><span class="p">;</span> <span class="cm">/* 数据不完整，继续等 EPOLLIN */</span>
+</span></span><span class="line"><span class="cl">  <span class="p">}</span>
+</span></span><span class="line"><span class="cl">
+</span></span><span class="line"><span class="cl">  <span class="k">if</span> <span class="p">(</span><span class="n">ret</span> <span class="o">==</span> <span class="n">FULL_REQUEST</span><span class="p">)</span> <span class="n">ret</span> <span class="o">=</span> <span class="nf">do_request</span><span class="p">(</span><span class="n">conn</span><span class="p">);</span>
+</span></span><span class="line"><span class="cl">
+</span></span><span class="line"><span class="cl">  <span class="k">if</span> <span class="p">(</span><span class="n">ret</span> <span class="o">==</span> <span class="n">BAD_REQUEST</span> <span class="o">||</span> <span class="n">ret</span> <span class="o">==</span> <span class="n">HEADER_TOO_LARGE</span> <span class="o">||</span> <span class="n">ret</span> <span class="o">==</span> <span class="n">PAYLOAD_TOO_LARGE</span> <span class="o">||</span>
+</span></span><span class="line"><span class="cl">      <span class="n">ret</span> <span class="o">==</span> <span class="n">VERSION_NOT_SUPPORTED</span> <span class="o">||</span> <span class="n">ret</span> <span class="o">==</span> <span class="n">NOT_IMPLEMENTED</span> <span class="o">||</span> <span class="n">ret</span> <span class="o">==</span> <span class="n">INTERNAL_ERROR</span><span class="p">)</span> <span class="p">{</span>
+</span></span><span class="line"><span class="cl">    <span class="n">conn</span><span class="o">-&gt;</span><span class="n">keep_alive</span> <span class="o">=</span> <span class="mi">0</span><span class="p">;</span> <span class="cm">/* 报文边界已经不可靠（或服务端异常）：回完就关 */</span>
+</span></span><span class="line"><span class="cl">  <span class="p">}</span>
+</span></span><span class="line"><span class="cl">
+</span></span><span class="line"><span class="cl">  <span class="nf">process_write</span><span class="p">(</span><span class="n">conn</span><span class="p">,</span> <span class="n">ret</span><span class="p">);</span>
+</span></span><span class="line"><span class="cl">  <span class="nf">epoll_mod</span><span class="p">(</span><span class="n">conn</span><span class="o">-&gt;</span><span class="n">fd</span><span class="p">,</span> <span class="n">EPOLLOUT</span><span class="p">,</span> <span class="n">conn</span><span class="p">);</span> <span class="cm">/* 切到可写，等 write_callback 发送 */</span>
+</span></span><span class="line"><span class="cl"><span class="p">}</span>
+</span></span></code></pre></div><p>两条规则：</p>
+<ol>
+<li><strong><code>NO_REQUEST</code> 但缓冲区满了 → 431</strong>。解析器一直说「不够」，可 <code>read_buf</code>（8KB）已经塞满，只可能是头部太大（或者客户端在发一个超长的行）。不能继续等（再读也没地方放），回 <code>431</code> 并关连接。</li>
+<li><strong>哪些错误必须关连接</strong>。<code>400</code> 说明请求行/头部的边界已经不可信（比如一行写坏了，后面的字节到底属于谁说不清），<code>431</code>/<code>413</code> 说明我们没把客户端发来的字节读完，<code>501</code> 说明请求体格式我们不认识，<code>505</code>/<code>500</code> 也一律关。<strong>这些错误响应带 <code>Connection: close</code>，发完就释放连接</strong>。而 <code>403</code>/<code>404</code>/<code>405</code> 的请求边界是清晰的（请求已完整解析），可以保持长连接继续服务。</li>
+</ol>
+<h2 id="缓冲区满了怎么办">缓冲区满了怎么办</h2>
+<p><code>read_callback</code> 在 <code>recv</code> 之前先检查：</p>
+<div class="highlight"><pre tabindex="0" class="chroma"><code class="language-c" data-lang="c"><span class="line"><span class="cl"><span class="k">static</span> <span class="kt">void</span> <span class="nf">read_callback</span><span class="p">(</span><span class="kt">int</span> <span class="n">fd</span><span class="p">,</span> <span class="kt">http_conn_t</span> <span class="o">*</span><span class="n">conn</span><span class="p">)</span> <span class="p">{</span>
+</span></span><span class="line"><span class="cl">  <span class="n">conn</span><span class="o">-&gt;</span><span class="n">last_active</span> <span class="o">=</span> <span class="nf">time</span><span class="p">(</span><span class="nb">NULL</span><span class="p">);</span>
+</span></span><span class="line"><span class="cl">
+</span></span><span class="line"><span class="cl">  <span class="k">if</span> <span class="p">(</span><span class="n">conn</span><span class="o">-&gt;</span><span class="n">read_idx</span> <span class="o">&gt;=</span> <span class="n">READ_BUF_SIZE</span><span class="p">)</span> <span class="p">{</span> <span class="cm">/* 上次就满了，还没凑出完整请求 */</span>
+</span></span><span class="line"><span class="cl">    <span class="nf">process_request</span><span class="p">(</span><span class="n">conn</span><span class="p">);</span>
+</span></span><span class="line"><span class="cl">    <span class="k">return</span><span class="p">;</span>
+</span></span><span class="line"><span class="cl">  <span class="p">}</span>
+</span></span><span class="line"><span class="cl">
+</span></span><span class="line"><span class="cl">  <span class="kt">ssize_t</span> <span class="n">n</span><span class="p">;</span>
+</span></span><span class="line"><span class="cl">  <span class="k">do</span> <span class="p">{</span>
+</span></span><span class="line"><span class="cl">    <span class="n">n</span> <span class="o">=</span> <span class="nf">recv</span><span class="p">(</span><span class="n">fd</span><span class="p">,</span> <span class="n">conn</span><span class="o">-&gt;</span><span class="n">read_buf</span> <span class="o">+</span> <span class="n">conn</span><span class="o">-&gt;</span><span class="n">read_idx</span><span class="p">,</span> <span class="p">(</span><span class="kt">size_t</span><span class="p">)(</span><span class="n">READ_BUF_SIZE</span> <span class="o">-</span> <span class="n">conn</span><span class="o">-&gt;</span><span class="n">read_idx</span><span class="p">),</span> <span class="mi">0</span><span class="p">);</span>
+</span></span><span class="line"><span class="cl">  <span class="p">}</span> <span class="k">while</span> <span class="p">(</span><span class="n">n</span> <span class="o">&lt;</span> <span class="mi">0</span> <span class="o">&amp;&amp;</span> <span class="n">errno</span> <span class="o">==</span> <span class="n">EINTR</span><span class="p">);</span>
+</span></span><span class="line"><span class="cl">
+</span></span><span class="line"><span class="cl">  <span class="k">if</span> <span class="p">(</span><span class="n">n</span> <span class="o">==</span> <span class="mi">0</span><span class="p">)</span> <span class="p">{</span> <span class="cm">/* 对端关闭 */</span>
+</span></span><span class="line"><span class="cl">    <span class="nf">conn_free</span><span class="p">(</span><span class="n">conn</span><span class="p">);</span>
+</span></span><span class="line"><span class="cl">    <span class="k">return</span><span class="p">;</span>
+</span></span><span class="line"><span class="cl">  <span class="p">}</span>
+</span></span><span class="line"><span class="cl">  <span class="k">if</span> <span class="p">(</span><span class="n">n</span> <span class="o">&lt;</span> <span class="mi">0</span><span class="p">)</span> <span class="p">{</span>
+</span></span><span class="line"><span class="cl">    <span class="k">if</span> <span class="p">(</span><span class="n">errno</span> <span class="o">==</span> <span class="n">EAGAIN</span> <span class="o">||</span> <span class="n">errno</span> <span class="o">==</span> <span class="n">EWOULDBLOCK</span><span class="p">)</span> <span class="k">return</span><span class="p">;</span>
+</span></span><span class="line"><span class="cl">    <span class="nf">perror</span><span class="p">(</span><span class="s">&#34;recv&#34;</span><span class="p">);</span>
+</span></span><span class="line"><span class="cl">    <span class="nf">conn_free</span><span class="p">(</span><span class="n">conn</span><span class="p">);</span>
+</span></span><span class="line"><span class="cl">    <span class="k">return</span><span class="p">;</span>
+</span></span><span class="line"><span class="cl">  <span class="p">}</span>
+</span></span><span class="line"><span class="cl">  <span class="n">conn</span><span class="o">-&gt;</span><span class="n">read_idx</span> <span class="o">+=</span> <span class="p">(</span><span class="kt">int</span><span class="p">)</span><span class="n">n</span><span class="p">;</span>
+</span></span><span class="line"><span class="cl">  <span class="nf">process_request</span><span class="p">(</span><span class="n">conn</span><span class="p">);</span>
+</span></span><span class="line"><span class="cl"><span class="p">}</span>
+</span></span></code></pre></div><ul>
+<li><code>recv</code> 最多读到缓冲区末尾，<code>read_idx</code> 不会越界。</li>
+<li><code>EINTR</code> 用 <code>do/while</code> 重试；<code>EAGAIN</code> 直接返回（非阻塞 socket 的正常情况）；<code>n == 0</code> 是对端关闭，释放连接。</li>
+<li>如果 <code>read_idx</code> 已经满了（上一次 <code>recv</code> 把缓冲区填满但请求还不完整），不再 <code>recv</code>，直接让 <code>process_request</code> 去判定 431。否则 <code>recv(fd, buf + 8192, 0)</code> 会返回 0，被误判成对端关闭。</li>
+</ul>
+<h2 id="长连接重置与流水线">长连接重置与流水线</h2>
+<p>响应发完后 <code>finish_response</code> 负责收尾，这里藏着整个解析器最容易写错的地方：</p>
+<div class="highlight"><pre tabindex="0" class="chroma"><code class="language-c" data-lang="c"><span class="line"><span class="cl">  <span class="cm">/* 长连接：read_buf 里可能还留着客户端「捎带」发来的下一个请求（流水线） */</span>
+</span></span><span class="line"><span class="cl">  <span class="kt">int</span> <span class="n">consumed</span> <span class="o">=</span> <span class="n">conn</span><span class="o">-&gt;</span><span class="n">request_len</span><span class="p">;</span>
+</span></span><span class="line"><span class="cl">  <span class="kt">int</span> <span class="n">leftover</span> <span class="o">=</span> <span class="n">conn</span><span class="o">-&gt;</span><span class="n">read_idx</span> <span class="o">-</span> <span class="n">consumed</span><span class="p">;</span>
+</span></span><span class="line"><span class="cl">  <span class="k">if</span> <span class="p">(</span><span class="n">consumed</span> <span class="o">&lt;</span> <span class="mi">0</span> <span class="o">||</span> <span class="n">consumed</span> <span class="o">&gt;</span> <span class="n">conn</span><span class="o">-&gt;</span><span class="n">read_idx</span><span class="p">)</span> <span class="p">{</span>
+</span></span><span class="line"><span class="cl">    <span class="n">consumed</span> <span class="o">=</span> <span class="n">conn</span><span class="o">-&gt;</span><span class="n">read_idx</span><span class="p">;</span>
+</span></span><span class="line"><span class="cl">    <span class="n">leftover</span> <span class="o">=</span> <span class="mi">0</span><span class="p">;</span>
+</span></span><span class="line"><span class="cl">  <span class="p">}</span>
+</span></span><span class="line"><span class="cl">  <span class="k">if</span> <span class="p">(</span><span class="n">leftover</span> <span class="o">&gt;</span> <span class="mi">0</span><span class="p">)</span> <span class="nf">memmove</span><span class="p">(</span><span class="n">conn</span><span class="o">-&gt;</span><span class="n">read_buf</span><span class="p">,</span> <span class="n">conn</span><span class="o">-&gt;</span><span class="n">read_buf</span> <span class="o">+</span> <span class="n">consumed</span><span class="p">,</span> <span class="p">(</span><span class="kt">size_t</span><span class="p">)</span><span class="n">leftover</span><span class="p">);</span>
+</span></span><span class="line"><span class="cl">
+</span></span><span class="line"><span class="cl">  <span class="n">conn</span><span class="o">-&gt;</span><span class="n">read_idx</span> <span class="o">=</span> <span class="n">leftover</span> <span class="o">&gt;</span> <span class="mi">0</span> <span class="o">?</span> <span class="nl">leftover</span> <span class="p">:</span> <span class="mi">0</span><span class="p">;</span>
+</span></span><span class="line"><span class="cl">  <span class="n">conn</span><span class="o">-&gt;</span><span class="n">checked_idx</span> <span class="o">=</span> <span class="mi">0</span><span class="p">;</span>
+</span></span><span class="line"><span class="cl">  <span class="n">conn</span><span class="o">-&gt;</span><span class="n">start_line</span> <span class="o">=</span> <span class="mi">0</span><span class="p">;</span>
+</span></span><span class="line"><span class="cl">  <span class="n">conn</span><span class="o">-&gt;</span><span class="n">write_idx</span> <span class="o">=</span> <span class="mi">0</span><span class="p">;</span>
+</span></span><span class="line"><span class="cl">  <span class="n">conn</span><span class="o">-&gt;</span><span class="n">bytes_to_send</span> <span class="o">=</span> <span class="mi">0</span><span class="p">;</span>
+</span></span><span class="line"><span class="cl">  <span class="n">conn</span><span class="o">-&gt;</span><span class="n">bytes_have_send</span> <span class="o">=</span> <span class="mi">0</span><span class="p">;</span>
+</span></span><span class="line"><span class="cl">  <span class="n">conn</span><span class="o">-&gt;</span><span class="n">iv_count</span> <span class="o">=</span> <span class="mi">0</span><span class="p">;</span>
+</span></span><span class="line"><span class="cl">  <span class="n">conn</span><span class="o">-&gt;</span><span class="n">iv</span><span class="p">[</span><span class="mi">0</span><span class="p">].</span><span class="n">iov_base</span> <span class="o">=</span> <span class="n">conn</span><span class="o">-&gt;</span><span class="n">iv</span><span class="p">[</span><span class="mi">1</span><span class="p">].</span><span class="n">iov_base</span> <span class="o">=</span> <span class="nb">NULL</span><span class="p">;</span>
+</span></span><span class="line"><span class="cl">  <span class="n">conn</span><span class="o">-&gt;</span><span class="n">iv</span><span class="p">[</span><span class="mi">0</span><span class="p">].</span><span class="n">iov_len</span> <span class="o">=</span> <span class="n">conn</span><span class="o">-&gt;</span><span class="n">iv</span><span class="p">[</span><span class="mi">1</span><span class="p">].</span><span class="n">iov_len</span> <span class="o">=</span> <span class="mi">0</span><span class="p">;</span>
+</span></span><span class="line"><span class="cl">  <span class="n">conn</span><span class="o">-&gt;</span><span class="n">content_length</span> <span class="o">=</span> <span class="mi">0</span><span class="p">;</span>
+</span></span><span class="line"><span class="cl">  <span class="n">conn</span><span class="o">-&gt;</span><span class="n">has_host</span> <span class="o">=</span> <span class="mi">0</span><span class="p">;</span>
+</span></span><span class="line"><span class="cl">  <span class="n">conn</span><span class="o">-&gt;</span><span class="n">body_offset</span> <span class="o">=</span> <span class="mi">0</span><span class="p">;</span>
+</span></span><span class="line"><span class="cl">  <span class="n">conn</span><span class="o">-&gt;</span><span class="n">request_len</span> <span class="o">=</span> <span class="mi">0</span><span class="p">;</span>
+</span></span><span class="line"><span class="cl">  <span class="n">conn</span><span class="o">-&gt;</span><span class="n">method</span> <span class="o">=</span> <span class="n">conn</span><span class="o">-&gt;</span><span class="n">url</span> <span class="o">=</span> <span class="n">conn</span><span class="o">-&gt;</span><span class="n">version</span> <span class="o">=</span> <span class="nb">NULL</span><span class="p">;</span>
+</span></span><span class="line"><span class="cl">  <span class="n">conn</span><span class="o">-&gt;</span><span class="n">http_minor</span> <span class="o">=</span> <span class="mi">0</span><span class="p">;</span>
+</span></span><span class="line"><span class="cl">  <span class="n">conn</span><span class="o">-&gt;</span><span class="n">keep_alive</span> <span class="o">=</span> <span class="mi">1</span><span class="p">;</span>
+</span></span><span class="line"><span class="cl">  <span class="n">conn</span><span class="o">-&gt;</span><span class="n">check_state</span> <span class="o">=</span> <span class="n">CHECK_STATE_REQUESTLINE</span><span class="p">;</span>
+</span></span><span class="line"><span class="cl">
+</span></span><span class="line"><span class="cl">  <span class="nf">epoll_mod</span><span class="p">(</span><span class="n">conn</span><span class="o">-&gt;</span><span class="n">fd</span><span class="p">,</span> <span class="n">EPOLLIN</span><span class="p">,</span> <span class="n">conn</span><span class="p">);</span>
+</span></span><span class="line"><span class="cl">  <span class="k">if</span> <span class="p">(</span><span class="n">conn</span><span class="o">-&gt;</span><span class="n">read_idx</span> <span class="o">&gt;</span> <span class="mi">0</span><span class="p">)</span> <span class="nf">process_request</span><span class="p">(</span><span class="n">conn</span><span class="p">);</span> <span class="cm">/* 立刻处理流水线里的下一个请求 */</span>
+</span></span></code></pre></div><p>逐条解释：</p>
+<ol>
+<li><strong><code>request_len</code> 是唯一知道「该丢多少字节」的依据</strong>。头部长度不固定，正文长度由 <code>Content-Length</code> 决定，只有解析器自己知道边界在哪。没有 <code>request_len</code>，长连接根本没法区分「下一个请求」和「上一个请求的残余」。</li>
+<li><strong><code>memmove</code> 而不是 <code>memcpy</code></strong>：源和目标是同一块缓冲区的重叠区域，必须用 <code>memmove</code>。把 <code>read_buf[request_len .. read_idx)</code> 挪到开头，然后 <code>read_idx = leftover</code>、<code>checked_idx = start_line = 0</code>。</li>
+<li><strong>所有解析字段全部清零</strong>：<code>content_length</code>、<code>has_host</code>、<code>body_offset</code>、<code>request_len</code>、<code>method/url/version</code> 指针、<code>http_minor</code>，以及 <code>keep_alive = 1</code>（新请求会重新按版本决定默认值）。漏清一个，下一个请求就会继承上一个请求的状态——比如上一个请求有 <code>Content-Length: 10</code>，下一个 GET 就会被误以为有 10 字节正文。</li>
+<li><strong><code>iv</code> 和写状态清空</strong>，并把 <code>epoll</code> 改回 <code>EPOLLIN</code>。</li>
+<li><strong>如果还有剩余字节，立刻递归调用 <code>process_request</code></strong>。因为那可能就是一个完整的请求，不需要等下一次 <code>EPOLLIN</code>（数据已经在了，等也等不来新的可读事件——内核缓冲区已经空了）。递归深度最多等于一次 <code>recv</code> 里粘着的请求个数，可控。</li>
+</ol>
+<p>原始代码的重置是「在 <code>write_callback</code> 里把所有字段清零，<code>read_idx = 0</code>」，直接把缓冲区里粘着的下一个请求也丢了；而且清零发生在 <code>conn_free</code> 之后（见上一篇的 UAF）。修正版把「该留多少」交给 <code>request_len</code>，把「清零」放到 <code>finish_response</code> 里只对活连接做。</p>
+<h2 id="用测试把边界钉死">用测试把边界钉死</h2>
+<p>状态机的正确性靠正常请求测不出来，必须专门构造「半个包」「粘包」「坏字节」：</p>
+<table>
+  <thead>
+      <tr>
+          <th>测试用例</th>
+          <th>构造方式</th>
+          <th>验证点</th>
+      </tr>
+  </thead>
+  <tbody>
+      <tr>
+          <td>拆包</td>
+          <td>把 <code>GET /hello.txt HTTP/1.1\r\nHost: x\r\n\r\n</code> 分两次 <code>send</code>，中间 <code>sleep</code></td>
+          <td>第一次 <code>LINE_OPEN</code> 不推进，第二次拼接后解析成功</td>
+      </tr>
+      <tr>
+          <td>CRLF 跨包</td>
+          <td>第一包以 <code>\r</code> 结尾，第二包以 <code>\n</code> 开头</td>
+          <td><code>parse_line</code> 的 <code>checked_idx + 1 == read_idx</code> 分支</td>
+      </tr>
+      <tr>
+          <td>流水线</td>
+          <td>一次 <code>send</code> 两个完整请求</td>
+          <td><code>request_len</code> + <code>memmove</code> + 递归解析，收到两个响应且顺序正确</td>
+      </tr>
+      <tr>
+          <td>超大头部</td>
+          <td>发 9KB 的 <code>X-Fill:</code> 头</td>
+          <td>缓冲区满 → 431，且连接被关</td>
+      </tr>
+      <tr>
+          <td>非法 <code>%</code> 转义</td>
+          <td><code>GET /%zz HTTP/1.1</code></td>
+          <td><code>url_decode</code> 返回 -1 → 400</td>
+      </tr>
+      <tr>
+          <td>单独 <code>\r</code></td>
+          <td>请求行里塞一个孤立 <code>\r</code></td>
+          <td><code>parse_line</code> 返回 <code>LINE_BAD</code> → 400</td>
+      </tr>
+      <tr>
+          <td>非法 Content-Length</td>
+          <td><code>Content-Length: abc</code> / <code>12abc</code></td>
+          <td><code>strtol</code> 校验 → 400</td>
+      </tr>
+      <tr>
+          <td>chunked</td>
+          <td><code>Transfer-Encoding: chunked</code></td>
+          <td>501，连接关闭</td>
+      </tr>
+      <tr>
+          <td>正文超限</td>
+          <td><code>Content-Length: 5000</code></td>
+          <td>413，连接关闭</td>
+      </tr>
+      <tr>
+          <td>二进制正文</td>
+          <td><code>POST /echo</code> 发 1MB 随机字节</td>
+          <td>用 <code>sha256</code> 比对回显内容完全一致</td>
+      </tr>
+      <tr>
+          <td>长连接连续 4 个请求</td>
+          <td>同一条连接依次发 4 个不同请求</td>
+          <td>状态重置正确、无串味</td>
+      </tr>
+      <tr>
+          <td>30 并发 × 11 请求</td>
+          <td>30 个线程各自长连接循环</td>
+          <td>单线程 Reactor 不串连接、无泄漏</td>
+      </tr>
+  </tbody>
+</table>
+<p>跑出来全部 <code>PASS</code>（完整的 35 项输出见上一篇末尾）。</p>
+<h2 id="小结">小结</h2>
+<ul>
+<li><strong>解析器 = 缓冲区 + 三个游标 + 两层状态机</strong>。<code>read_idx</code> 管「读到哪」，<code>checked_idx</code> 管「解析到哪」，<code>start_line</code> 管「当前行从哪开始」。</li>
+<li><strong><code>parse_line</code> 只找行尾</strong>（<code>LINE_OK / LINE_OPEN / LINE_BAD</code>），<strong><code>process_read</code> 只管语义</strong>（<code>check_state</code> 分发），职责分开后每个函数都很短。</li>
+<li><strong>请求体不走行状态机</strong>，按 <code>Content-Length</code> 数够字节就行；<code>request_len</code> 记录整个请求占用的字节数，是长连接和流水线的基石。</li>
+<li><strong>错误码要精确</strong>：400/403/404/405/413/431/500/501/505 各有触发条件；<strong>报文边界不可信的错误必须 <code>Connection: close</code></strong>，边界清晰的 404/405 可以继续复用连接。</li>
+<li>状态机的 bug 往往只在边界输入下出现：拆包、粘包、CRLF 跨包、满缓冲、非法字符，这些用例必须写进测试。</li>
+</ul>
+<p>下一篇跳出 HTTP：同一个 Reactor 骨架，怎么接上 WebSocket 和 FTP 两种完全不同的协议。</p>
+<hr>
+<p>代码地址：<a href="https://github.com/foolwei-code/netWorking-Tutorial/tree/main/netWorking-Programming">https://github.com/foolwei-code/netWorking-Tutorial/tree/main/netWorking-Programming</a></p>
+</article>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </main>
+</div>
+<script type="application/javascript" src='https://foolwei-code.github.io/js/toc.js'></script>
+<link rel="stylesheet" href='https://foolwei-code.github.io/css/toc.css' />
+
+  
+<div id="gitalk-container" class="gitalk-container"></div>
+<link rel="stylesheet" href='https://foolwei-code.github.io/css/gitalk.css'>
+<script src='https://foolwei-code.github.io/js/gitalk.min.js'></script>
+<script>
+  const gitalk = new Gitalk({
+    clientID: 'Ov23lizw2fjqfY43cIRI',
+    clientSecret: 'b3f538832e3306c84cd3dd5aa1275c4bb8488120',
+    repo: 'foolwei-code.github.io',
+    owner: 'foolwei-code',
+    admin: ['foolwei-code'],
+    id: eval("location.pathname"), 
+    distractionFreeMode: false 
+  });
+  (function() {
+    gitalk.render('gitalk-container');
+  })();
+</script>
+
+</div>
+
+  <div class="footer container-xl width-full p-responsive">
+  <div
+    class="position-relative d-flex flex-row-reverse flex-lg-row flex-wrap flex-lg-nowrap flex-justify-center flex-lg-justify-between flex-sm-items-center pt-6 pb-2 mt-6 f6 text-gray border-top border-gray-light ">
+    <a aria-label="Homepage" title="GitHub" class="footer-octicon d-none d-lg-block mr-lg-4" href="https://foolwei-code.github.io/">
+      <svg height="24" class="octicon octicon-mark-github" viewBox="0 0 16 16" version="1.1" width="24">
+        <path fill-rule="evenodd"
+          d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.013 8.013 0 0016 8c0-4.42-3.58-8-8-8z">
+        </path>
+      </svg>
+    </a>
+    <ul class="list-style-none d-flex flex-wrap col-12 flex-justify-center flex-lg-justify-between mb-2 mb-lg-0">
+      
+      <li class="mr-3 mr-lg-0">Theme by <a href='https://github.com/MeiK2333/github-style'>github-style</a></li>
+      
+      <li class="mr-3 mr-lg-0">GitHub and the Invertocat logo are trademarks of <a href="https://github.com/">GitHub, Inc.</a></li>
+    </ul>
+  </div>
+  <div class="d-flex flex-justify-center pb-6">
+    <span class="f6 text-gray-light"></span>
+  </div>
+
+
+</div>
+
+</body>
+
+<script type="application/javascript" src="https://foolwei-code.github.io/js/github-style.js"></script>
+
+
+
+
+
+<script src="https://cdn.jsdelivr.net/npm/fuse.js/dist/fuse.min.js"></script>
+<script type="application/javascript" src='https://foolwei-code.github.io/js/search.js'></script>
+
+
+
+</html>

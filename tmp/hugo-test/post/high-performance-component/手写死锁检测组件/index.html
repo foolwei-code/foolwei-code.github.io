@@ -1,0 +1,1103 @@
+<!DOCTYPE html>
+<html lang="zh-cn">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width">
+    <script type="application/javascript" src='https://foolwei-code.github.io/js/theme-mode.js'></script>
+    <link rel="stylesheet" href='https://foolwei-code.github.io/css/frameworks.min.css' />
+    <link rel="stylesheet" href='https://foolwei-code.github.io/css/github.min.css' />
+    <link rel="stylesheet" href='https://foolwei-code.github.io/css/github-style.css' />
+    <link rel="stylesheet" href='https://foolwei-code.github.io/css/light.css' />
+    <link rel="stylesheet" href='https://foolwei-code.github.io/css/dark.css' />
+    <link rel="stylesheet" href='https://foolwei-code.github.io/css/syntax.css' />
+    <title>手写死锁检测组件 - Konger&#39;s blog</title>
+    
+    <link rel="icon" type="image/x-icon" href='https://foolwei-code.github.io/images/favicon.ico'>
+    
+    <meta name="theme-color" content="#1e2327">
+
+    <link rel="stylesheet" href="https://foolwei-code.github.io/css/custom.css">
+    <script type="text/javascript" src="https://foolwei-code.github.io/js/custom.js"></script>
+    
+
+    
+    <meta
+  name="description"
+  content="用 dlsym 钩住 pthread_mutex_lock/unlock，把线程间的等待关系建成有向图，再用 DFS 抓出环——从零实现一个能自己喊&quot;死锁了&quot;的组件"
+/>
+<meta
+  name="keywords"
+  content='blog, google analytics'
+/>
+<meta name="robots" content="noodp" />
+<link rel="canonical" href="https://foolwei-code.github.io/post/high-performance-component/%E6%89%8B%E5%86%99%E6%AD%BB%E9%94%81%E6%A3%80%E6%B5%8B%E7%BB%84%E4%BB%B6/" />
+
+
+<meta name="twitter:card" content="summary" />
+<meta
+  name="twitter:title"
+  content="手写死锁检测组件 - Konger&#39;s blog"
+/>
+<meta
+  name="twitter:description"
+  content="用 dlsym 钩住 pthread_mutex_lock/unlock，把线程间的等待关系建成有向图，再用 DFS 抓出环——从零实现一个能自己喊&quot;死锁了&quot;的组件"
+/>
+<meta name="twitter:site" content="https://foolwei-code.github.io/" />
+<meta name="twitter:creator" content="" />
+<meta
+  name="twitter:image"
+  content="https://foolwei-code.github.io/"
+/>
+
+
+<meta
+  property="og:type"
+  content="article"
+/>
+<meta
+  property="og:title"
+  content="手写死锁检测组件 - Konger&#39;s blog"
+/>
+<meta
+  property="og:description"
+  content="用 dlsym 钩住 pthread_mutex_lock/unlock，把线程间的等待关系建成有向图，再用 DFS 抓出环——从零实现一个能自己喊&quot;死锁了&quot;的组件"
+/>
+<meta property="og:url" content="https://foolwei-code.github.io/post/high-performance-component/%E6%89%8B%E5%86%99%E6%AD%BB%E9%94%81%E6%A3%80%E6%B5%8B%E7%BB%84%E4%BB%B6/" />
+<meta property="og:site_name" content="手写死锁检测组件" />
+<meta
+  property="og:image"
+  content="https://foolwei-code.github.io/"
+/>
+<meta property="og:image:width" content="2048" />
+<meta property="og:image:height" content="1024" />
+
+<meta property="article:published_time" content="2026-12-14 17:11:53 &#43;0800 CST" />
+
+
+
+
+
+
+
+
+</head>
+
+
+<body>
+  <div style="position: relative">
+  <header class="Header js-details-container Details px-3 px-md-4 px-lg-5 flex-wrap flex-md-nowrap open Details--on">
+    <div class="Header-item mobile-none" style="margin-top: -4px; margin-bottom: -4px;">
+      <a class="Header-link" href="https://foolwei-code.github.io/">
+        <img class="octicon" height="32" width="32" src="/images/page.png">
+      </a>
+    </div>
+    <div class="Header-item d-md-none">
+      <button class="Header-link btn-link js-details-target" type="button"
+        onclick="document.querySelector('#header-search').style.display = document.querySelector('#header-search').style.display == 'none'? 'block': 'none'">
+        <svg height="24" class="octicon octicon-three-bars" viewBox="0 0 16 16" version="1.1" width="24">
+          <path fill-rule="evenodd" d="M1 2.75A.75.75 0 011.75 2h12.5a.75.75 0 110 1.5H1.75A.75.75 0 011 2.75zm0 5A.75.75 0 011.75 7h12.5a.75.75 0 110 1.5H1.75A.75.75 0 011 7.75zM1.75 12a.75.75 0 100 1.5h12.5a.75.75 0 100-1.5H1.75z">
+          </path>
+        </svg>
+      </button>
+    </div>
+    <div style="display: none;" id="header-search"
+      class="Header-item Header-item--full flex-column flex-md-row width-full flex-order-2 flex-md-order-none mr-0 mr-md-3 mt-3 mt-md-0 Details-content--hidden-not-important d-md-flex">
+      <div
+        class="Header-search header-search flex-auto js-site-search position-relative flex-self-stretch flex-md-self-auto mb-3 mb-md-0 mr-0 mr-md-3 scoped-search site-scoped-search js-jump-to">
+        <div class="position-relative">
+          
+          <form target="_blank" id="search-form" action="" accept-charset="UTF-8" method="get"
+            autocomplete="off">
+            <label
+              class="Header-search-label form-control input-sm header-search-wrapper p-0 js-chromeless-input-container header-search-wrapper-jump-to position-relative d-flex flex-justify-between flex-items-center">
+              <input type="text"
+                class="Header-search-input form-control input-sm header-search-input jump-to-field js-jump-to-field js-site-search-focus js-site-search-field is-clearable"
+                name="q" value="" placeholder="Search" autocomplete="off">
+            </label>
+          </form>
+          
+        </div>
+      </div>
+    </div>
+
+    <div class="Header-item Header-item--full flex-justify-center d-md-none position-relative">
+      <a class="Header-link " href="https://foolwei-code.github.io/">
+        <img class="octicon octicon-mark-github v-align-middle" height="32" width="32" src="/images/page.png">
+      </a>
+    </div>
+    <div class="Header-item" style="margin-right: 0;">
+      <a href="javascript:void(0)" class="Header-link no-select" onclick="switchTheme()">
+        <svg style="fill: var(--color-profile-color-modes-toggle-moon);" class="no-select" viewBox="0 0 16 16"
+          version="1.1" width="16" height="16">
+          <path fill-rule="evenodd" clip-rule="evenodd"
+            d="M4.52208 7.71754C7.5782 7.71754 10.0557 5.24006 10.0557 2.18394C10.0557 1.93498 10.0392 1.68986 10.0074 1.44961C9.95801 1.07727 10.3495 0.771159 10.6474 0.99992C12.1153 2.12716 13.0615 3.89999 13.0615 5.89383C13.0615 9.29958 10.3006 12.0605 6.89485 12.0605C3.95334 12.0605 1.49286 10.001 0.876728 7.24527C0.794841 6.87902 1.23668 6.65289 1.55321 6.85451C2.41106 7.40095 3.4296 7.71754 4.52208 7.71754Z">
+          </path>
+        </svg>
+      </a>
+    </div>
+  </header>
+</div>
+
+  <div id="search-result" class="container-lg px-3 new-discussion-timeline" style="display: none;">
+</div>
+
+  
+<div class="application-main">
+  <div>
+  <main>
+    <div class="gisthead pagehead bg-gray-light pb-0 pt-3 mb-4">
+      <div class="px-0">
+        <div class="mb-3 d-flex px-3 px-md-3 px-lg-5">
+          <div class="flex-auto min-width-0 width-fit mr-3">
+            <div class="d-flex">
+              <div class="d-none d-md-block">
+                <a class="avatar mr-2 flex-shrink-0" href="https://foolwei-code.github.io/">
+                  <img class=" avatar-user"
+                    src="/images/avatar.png"
+                    width="32" height="32"></a>
+              </div>
+              <div class="d-flex flex-column">
+                <h1 class="break-word f3 text-normal mb-md-0 mb-1">
+                  <span class="author">
+                    <a href="https://foolwei-code.github.io/">Konger</a>
+                  </span>
+                  <span class="path-divider">/</span>
+                  <strong class="css-truncate css-truncate-target mr-1" style="max-width: 410px">
+                    <a href="https://foolwei-code.github.io/post/high-performance-component/%E6%89%8B%E5%86%99%E6%AD%BB%E9%94%81%E6%A3%80%E6%B5%8B%E7%BB%84%E4%BB%B6/">手写死锁检测组件</a>
+                  </strong>
+                </h1>
+                <div class="note m-0">
+                  Created <relative-time datetime="Mon, 14 Dec 2026 17:11:53 &#43;0800"
+                    class="no-wrap">
+                    Mon, 14 Dec 2026 17:11:53 &#43;0800</relative-time>
+
+                  
+                  <span class="file-info-divider"></span>
+                  Modified <relative-time datetime="Mon, 14 Dec 2026 18:39:31 &#43;0800"
+                    class="no-wrap">
+                    Mon, 14 Dec 2026 18:39:31 &#43;0800</relative-time>
+                  
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <div class="container-lg px-3 new-discussion-timeline">
+      <div class="repository-content gist-content">
+        <div>
+          <div class="js-gist-file-update-container js-task-list-container file-box">
+            <div id="file-pytest" class="file my-2">
+              <div id="post-header" class="file-header d-flex flex-md-items-center flex-items-start sticky-header" style="z-index: 2">
+                <div class="file-info d-flex flex-md-items-center flex-items-start flex-order-1 flex-auto">
+                  <div class="text-mono f6 flex-auto pr-3 flex-order-2 flex-md-order-1 mt-2 mt-md-0">
+                    
+                    <summary id="toc-toggle" onclick="clickToc()" class="btn btn-octicon m-0 mr-2 p-2">
+                      <svg aria-hidden="true" viewBox="0 0 16 16" height="16" width="16" class="octicon octicon-list-unordered">
+                        <path fill-rule="evenodd" d="M2 4a1 1 0 100-2 1 1 0 000 2zm3.75-1.5a.75.75 0 000 1.5h8.5a.75.75 0 000-1.5h-8.5zm0 5a.75.75 0 000 1.5h8.5a.75.75 0 000-1.5h-8.5zm0 5a.75.75 0 000 1.5h8.5a.75.75 0 000-1.5h-8.5zM3 8a1 1 0 11-2 0 1 1 0 012 0zm-1 6a1 1 0 100-2 1 1 0 000 2z"></path>
+                      </svg>
+                    </summary>
+                    <details-menu class="SelectMenu" id="toc-details" style="display: none;">
+                      <div class="SelectMenu-modal rounded-3 mt-1" style="max-height: 340px;">
+                        <div class="SelectMenu-list SelectMenu-list--borderless p-2" style="overscroll-behavior: contain;" id="toc-list">
+                        </div>
+                      </div>
+                    </details-menu>
+                      7554 Words
+                    
+
+                  </div>
+                  <div class="file-actions flex-order-2 pt-0">
+                    
+                  </div>
+                </div>
+              </div>
+
+
+              <div class="Box-body px-5 pb-5" style="z-index: 1">
+                <article class="markdown-body entry-content container-lg"><h2 id="从一个程序不退出的下午说起">从一个&quot;程序不退出&quot;的下午说起</h2>
+<p>线上出现过一个很怪的现象：进程不崩、不报错、CPU 不高，就是<strong>不动了</strong>。<code>htop</code> 里它安安静静地躺着，<code>gdb</code> 挂上去看到一堆线程都卡在 <code>__lll_lock_wait</code> 上，谁也没在跑。</p>
+<p>这就是死锁。它最讨厌的地方在于<strong>它不是错误，而是一种&quot;永远等下去&quot;的合法状态</strong>——没有段错误，没有异常栈，只有一个静悄悄的进程。如果没有工具，你只能靠猜。</p>
+<p>这篇要做的，就是自己写一个能喊出&quot;你们几个在互相等&quot;的组件。</p>
+<img title="" src="https://cdn.jsdelivr.net/gh/foolwei-code/pictureBed@main/images/20261214173723158.png" alt="" width="380" data-align="center" />
+<p>思路一句话就能说完：<strong>把线程之间的&quot;谁在等谁&quot;画成一张有向图，图里出现环，就是死锁。</strong></p>
+<hr>
+<h2 id="一先把死锁跑出来">一、先把死锁跑出来</h2>
+<h3 id="11-什么是死锁">1.1 什么是死锁</h3>
+<p>死锁（deadlock）这个词来自操作系统，指的是：</p>
+<blockquote>
+<p>一组线程，每一个都在等待一个只能由组内其他线程释放的资源，于是所有线程都永远阻塞。</p>
+</blockquote>
+<p>教科书上的四个必要条件——<strong>互斥、占有并等待、不可抢占、循环等待</strong>——只要凑齐，就一定死。</p>
+<p>用生活类比很好记：A 有女朋友 1 但想追女朋友 2，B 有女朋友 2 但想追女朋友 1，两个人都不肯先分手。于是 A 等 B 分手，B 等 A 分手，永远等下去。这就是<strong>四角恋</strong>。</p>
+<p>映射到代码上就是两把锁：</p>
+<pre tabindex="0"><code>线程 A: lock(mtx1) ──► lock(mtx2)   // 握着 mtx1，等 mtx2
+线程 B: lock(mtx2) ──► lock(mtx1)   // 握着 mtx2，等 mtx1
+</code></pre><h3 id="12-复现为什么直接跑不会死锁">1.2 复现：为什么直接跑不会死锁</h3>
+<p>先写最朴素的版本：</p>
+<div class="highlight"><pre tabindex="0" class="chroma"><code class="language-c" data-lang="c"><span class="line"><span class="cl"><span class="cp">#include</span> <span class="cpf">&lt;pthread.h&gt;</span><span class="cp">
+</span></span></span><span class="line"><span class="cl"><span class="cp">#include</span> <span class="cpf">&lt;stdio.h&gt;</span><span class="cp">
+</span></span></span><span class="line"><span class="cl"><span class="cp">#include</span> <span class="cpf">&lt;unistd.h&gt;</span><span class="cp">
+</span></span></span><span class="line"><span class="cl">
+</span></span><span class="line"><span class="cl"><span class="kt">pthread_mutex_t</span> <span class="n">mtx1</span> <span class="o">=</span> <span class="n">PTHREAD_MUTEX_INITIALIZER</span><span class="p">;</span>
+</span></span><span class="line"><span class="cl"><span class="kt">pthread_mutex_t</span> <span class="n">mtx2</span> <span class="o">=</span> <span class="n">PTHREAD_MUTEX_INITIALIZER</span><span class="p">;</span>
+</span></span><span class="line"><span class="cl">
+</span></span><span class="line"><span class="cl"><span class="kt">void</span> <span class="o">*</span><span class="nf">thread1</span><span class="p">(</span><span class="kt">void</span> <span class="o">*</span><span class="n">arg</span><span class="p">)</span> <span class="p">{</span>
+</span></span><span class="line"><span class="cl">    <span class="nf">pthread_mutex_lock</span><span class="p">(</span><span class="o">&amp;</span><span class="n">mtx1</span><span class="p">);</span>
+</span></span><span class="line"><span class="cl">    <span class="nf">pthread_mutex_lock</span><span class="p">(</span><span class="o">&amp;</span><span class="n">mtx2</span><span class="p">);</span>   <span class="c1">// 等 mtx2
+</span></span></span><span class="line"><span class="cl">    <span class="nf">pthread_mutex_unlock</span><span class="p">(</span><span class="o">&amp;</span><span class="n">mtx2</span><span class="p">);</span>
+</span></span><span class="line"><span class="cl">    <span class="nf">pthread_mutex_unlock</span><span class="p">(</span><span class="o">&amp;</span><span class="n">mtx1</span><span class="p">);</span>
+</span></span><span class="line"><span class="cl">    <span class="k">return</span> <span class="nb">NULL</span><span class="p">;</span>
+</span></span><span class="line"><span class="cl"><span class="p">}</span>
+</span></span><span class="line"><span class="cl">
+</span></span><span class="line"><span class="cl"><span class="kt">void</span> <span class="o">*</span><span class="nf">thread2</span><span class="p">(</span><span class="kt">void</span> <span class="o">*</span><span class="n">arg</span><span class="p">)</span> <span class="p">{</span>
+</span></span><span class="line"><span class="cl">    <span class="nf">pthread_mutex_lock</span><span class="p">(</span><span class="o">&amp;</span><span class="n">mtx2</span><span class="p">);</span>
+</span></span><span class="line"><span class="cl">    <span class="nf">pthread_mutex_lock</span><span class="p">(</span><span class="o">&amp;</span><span class="n">mtx1</span><span class="p">);</span>   <span class="c1">// 等 mtx1
+</span></span></span><span class="line"><span class="cl">    <span class="nf">pthread_mutex_unlock</span><span class="p">(</span><span class="o">&amp;</span><span class="n">mtx1</span><span class="p">);</span>
+</span></span><span class="line"><span class="cl">    <span class="nf">pthread_mutex_unlock</span><span class="p">(</span><span class="o">&amp;</span><span class="n">mtx2</span><span class="p">);</span>
+</span></span><span class="line"><span class="cl">    <span class="k">return</span> <span class="nb">NULL</span><span class="p">;</span>
+</span></span><span class="line"><span class="cl"><span class="p">}</span>
+</span></span><span class="line"><span class="cl">
+</span></span><span class="line"><span class="cl"><span class="kt">int</span> <span class="nf">main</span><span class="p">(</span><span class="kt">void</span><span class="p">)</span> <span class="p">{</span>
+</span></span><span class="line"><span class="cl">    <span class="kt">pthread_t</span> <span class="n">t1</span><span class="p">,</span> <span class="n">t2</span><span class="p">;</span>
+</span></span><span class="line"><span class="cl">    <span class="nf">pthread_create</span><span class="p">(</span><span class="o">&amp;</span><span class="n">t1</span><span class="p">,</span> <span class="nb">NULL</span><span class="p">,</span> <span class="n">thread1</span><span class="p">,</span> <span class="nb">NULL</span><span class="p">);</span>
+</span></span><span class="line"><span class="cl">    <span class="nf">pthread_create</span><span class="p">(</span><span class="o">&amp;</span><span class="n">t2</span><span class="p">,</span> <span class="nb">NULL</span><span class="p">,</span> <span class="n">thread2</span><span class="p">,</span> <span class="nb">NULL</span><span class="p">);</span>
+</span></span><span class="line"><span class="cl">    <span class="nf">pthread_join</span><span class="p">(</span><span class="n">t1</span><span class="p">,</span> <span class="nb">NULL</span><span class="p">);</span>
+</span></span><span class="line"><span class="cl">    <span class="nf">pthread_join</span><span class="p">(</span><span class="n">t2</span><span class="p">,</span> <span class="nb">NULL</span><span class="p">);</span>
+</span></span><span class="line"><span class="cl">    <span class="k">return</span> <span class="mi">0</span><span class="p">;</span>
+</span></span><span class="line"><span class="cl"><span class="p">}</span>
+</span></span></code></pre></div><p><strong>直接运行，它大概率正常退出。</strong> 因为线程跑得太快：线程 1 完全可能在一个时间片里把两把锁都拿到、干完活、再全部释放，线程 2 才开始。</p>
+<p>死锁需要的是&quot;<strong>双方都先握住自己那把，再去抢对方的</strong>&ldquo;这个精确的中间状态。所以我们得人为地把这个窗口撑开——在<strong>拿到第一把锁之后、请求第二把锁之前</strong>插一个 <code>sleep(1)</code>：</p>
+<div class="highlight"><pre tabindex="0" class="chroma"><code class="language-c" data-lang="c"><span class="line"><span class="cl"><span class="kt">void</span> <span class="o">*</span><span class="nf">thread1</span><span class="p">(</span><span class="kt">void</span> <span class="o">*</span><span class="n">arg</span><span class="p">)</span> <span class="p">{</span>
+</span></span><span class="line"><span class="cl">    <span class="nf">pthread_mutex_lock</span><span class="p">(</span><span class="o">&amp;</span><span class="n">mtx1</span><span class="p">);</span>
+</span></span><span class="line"><span class="cl">    <span class="nf">sleep</span><span class="p">(</span><span class="mi">1</span><span class="p">);</span>                    <span class="c1">// ← 关键：只放这里
+</span></span></span><span class="line"><span class="cl">    <span class="nf">pthread_mutex_lock</span><span class="p">(</span><span class="o">&amp;</span><span class="n">mtx2</span><span class="p">);</span>
+</span></span><span class="line"><span class="cl">    <span class="p">...</span>
+</span></span><span class="line"><span class="cl"><span class="p">}</span>
+</span></span></code></pre></div><p>这一秒里，两个线程都完成了第一次加锁，然后同时去抢对方手里的锁，环就闭合了。</p>
+<p>这里有个非常常见的错误：把 <code>sleep</code> 放在<strong>两把锁都拿到之后</strong>。那样只会让&quot;持锁时间变长&rdquo;，两个线程依然是串行的（一个持锁时另一个连第一把都拿不到），永远死不了。<strong>sleep 必须落在两次加锁之间</strong>，因为死锁发生在&quot;占有并等待&quot;的那个瞬间。</p>
+<h3 id="13-放大到-4-个线程">1.3 放大到 4 个线程</h3>
+<p>2 个线程 2 把锁的环太小，容易因为调度运气跑不出来。把规模拉到 4 个线程、4 把锁，形成 <code>t1→t2→t3→t4→t1</code> 的环：</p>
+<div class="highlight"><pre tabindex="0" class="chroma"><code class="language-c" data-lang="c"><span class="line"><span class="cl"><span class="kt">pthread_mutex_t</span> <span class="n">mtx</span><span class="p">[</span><span class="mi">4</span><span class="p">]</span> <span class="o">=</span> <span class="p">{</span>
+</span></span><span class="line"><span class="cl">    <span class="n">PTHREAD_MUTEX_INITIALIZER</span><span class="p">,</span> <span class="n">PTHREAD_MUTEX_INITIALIZER</span><span class="p">,</span>
+</span></span><span class="line"><span class="cl">    <span class="n">PTHREAD_MUTEX_INITIALIZER</span><span class="p">,</span> <span class="n">PTHREAD_MUTEX_INITIALIZER</span><span class="p">,</span>
+</span></span><span class="line"><span class="cl"><span class="p">};</span>
+</span></span><span class="line"><span class="cl">
+</span></span><span class="line"><span class="cl"><span class="kt">void</span> <span class="o">*</span><span class="nf">worker</span><span class="p">(</span><span class="kt">void</span> <span class="o">*</span><span class="n">arg</span><span class="p">)</span> <span class="p">{</span>
+</span></span><span class="line"><span class="cl">    <span class="kt">long</span> <span class="n">i</span> <span class="o">=</span> <span class="p">(</span><span class="kt">long</span><span class="p">)</span><span class="n">arg</span><span class="p">;</span>
+</span></span><span class="line"><span class="cl">    <span class="nf">pthread_mutex_lock</span><span class="p">(</span><span class="o">&amp;</span><span class="n">mtx</span><span class="p">[</span><span class="n">i</span><span class="p">]);</span>              <span class="c1">// 先拿自己的
+</span></span></span><span class="line"><span class="cl">    <span class="nf">sleep</span><span class="p">(</span><span class="mi">1</span><span class="p">);</span>                                  <span class="c1">// 留窗口
+</span></span></span><span class="line"><span class="cl">    <span class="nf">pthread_mutex_lock</span><span class="p">(</span><span class="o">&amp;</span><span class="n">mtx</span><span class="p">[(</span><span class="n">i</span> <span class="o">+</span> <span class="mi">1</span><span class="p">)</span> <span class="o">%</span> <span class="mi">4</span><span class="p">]);</span>     <span class="c1">// 再抢下一个人的
+</span></span></span><span class="line"><span class="cl">    <span class="nf">pthread_mutex_unlock</span><span class="p">(</span><span class="o">&amp;</span><span class="n">mtx</span><span class="p">[(</span><span class="n">i</span> <span class="o">+</span> <span class="mi">1</span><span class="p">)</span> <span class="o">%</span> <span class="mi">4</span><span class="p">]);</span>
+</span></span><span class="line"><span class="cl">    <span class="nf">pthread_mutex_unlock</span><span class="p">(</span><span class="o">&amp;</span><span class="n">mtx</span><span class="p">[</span><span class="n">i</span><span class="p">]);</span>
+</span></span><span class="line"><span class="cl">    <span class="k">return</span> <span class="nb">NULL</span><span class="p">;</span>
+</span></span><span class="line"><span class="cl"><span class="p">}</span>
+</span></span></code></pre></div><p>现在 <code>t1</code> 拿 <code>mtx1</code> 等 <code>mtx2</code>，<code>t2</code> 拿 <code>mtx2</code> 等 <code>mtx3</code>，……<code>t4</code> 拿 <code>mtx4</code> 等 <code>mtx1</code>。<strong>环一旦闭合，四个线程全部永久阻塞</strong>，程序再也不会退出。</p>
+<img title="" src="https://cdn.jsdelivr.net/gh/foolwei-code/pictureBed@main/images/20261214173726011.png" alt="" width="478" data-align="center" />
+<blockquote>
+<p>调试小技巧：在每次加锁前后打一行 <code>printf</code>。死锁发生时，你会发现某些 <code>printf</code> 永远不出现——那个&quot;消失的打印&quot;就是卡住的位置。</p>
+</blockquote>
+<hr>
+<h2 id="二把死锁翻译成图论问题">二、把死锁翻译成图论问题</h2>
+<h3 id="21-线程是节点等待是边">2.1 线程是节点，等待是边</h3>
+<p>死锁的判定标准，其实就是图论里的一句废话：<strong>有向图中存在环</strong>。</p>
+<ul>
+<li><strong>节点</strong>：一个线程；</li>
+<li><strong>有向边</strong> <code>A → B</code>：线程 A 正在等线程 B 释放某把锁。</li>
+</ul>
+<pre tabindex="0"><code>t1 ──► t2
+▲       │
+│       ▼
+t4 ◄── t3
+</code></pre><p><code>t1→t2→t3→t4→t1</code> 成环，四个线程互相等待，死锁成立。</p>
+<p>如果只有 <code>t1→t2→t3</code> 一条链没有闭合，那只是&quot;有人在排队&quot;，<code>t3</code> 干完活释放锁，链条自然散开，不算死锁。</p>
+<h3 id="22-两个必须回答的问题">2.2 两个必须回答的问题</h3>
+<p>要建出这张图，只要回答两个问题：</p>
+<table>
+  <thead>
+      <tr>
+          <th>问题</th>
+          <th>含义</th>
+          <th>解决方式</th>
+      </tr>
+  </thead>
+  <tbody>
+      <tr>
+          <td><strong>问题 1</strong></td>
+          <td>给定一把锁，谁正持有它？</td>
+          <td>维护一张 <code>mutex → tid</code> 的关系表</td>
+      </tr>
+      <tr>
+          <td><strong>问题 2</strong></td>
+          <td>一个线程想拿哪把锁？</td>
+          <td>在 <code>mutex_lock</code> 真正阻塞前，看它请求的是哪把锁</td>
+      </tr>
+  </tbody>
+</table>
+<p>问题 2 其实不用&quot;记录&quot;，因为<strong>线程请求哪把锁，在 <code>pthread_mutex_lock(mtx)</code> 的参数里就写着</strong>。真正要做的是：在它阻塞之前，抓住这个机会，把&quot;我在等谁&quot;变成一条边。</p>
+<p>于是整个组件就落在三个时机上，我称之为<strong>三个原语</strong>：</p>
+<table>
+  <thead>
+      <tr>
+          <th>原语</th>
+          <th>触发时机</th>
+          <th>干什么</th>
+      </tr>
+  </thead>
+  <tbody>
+      <tr>
+          <td><code>before_lock</code></td>
+          <td>调 <code>lock</code> 之前</td>
+          <td>查关系表：这把锁有人吗？有 → 加边 <code>self → holder</code></td>
+      </tr>
+      <tr>
+          <td><code>after_lock</code></td>
+          <td><code>lock</code> 返回后</td>
+          <td>关系表登记 <code>mtx → self</code>；删掉 <code>self</code> 的等待边（等到了）</td>
+      </tr>
+      <tr>
+          <td><code>after_unlock</code></td>
+          <td>调 <code>unlock</code> 之前</td>
+          <td>关系表删除 <code>mtx</code> 的记录</td>
+      </tr>
+  </tbody>
+</table>
+<img title="" src="https://cdn.jsdelivr.net/gh/foolwei-code/pictureBed@main/images/20261214173728345.png" alt="" width="443" data-align="center" />
+<p>注意中间那一步 <code>real_lock</code>：<strong>它仍然是原来的 <code>pthread_mutex_lock</code></strong>。钩子函数只是把它包起来，在两侧插桩——这决定了这套方案对业务代码几乎零侵入。</p>
+<h3 id="23-两张表怎么配合">2.3 两张表怎么配合</h3>
+<p>关系表是&quot;<strong>静态占有关系</strong>&quot;，图是&quot;<strong>动态等待关系</strong>&quot;。同一件事在两个视角下：</p>
+<pre tabindex="0"><code>关系表 (mutex → tid)          等待图 (tid → tid)
+┌───────────────┐            ┌─────────────┐
+│ mtx1  →  t1   │            │ t1  →  t2   │   t1 想拿 mtx2，被 t2 占着
+│ mtx2  →  t2   │            │ t2  →  t3   │   t2 想拿 mtx3，被 t3 占着
+│ mtx3  →  t3   │            │ t3  →  t4   │   ...
+│ mtx4  →  t4   │            │ t4  →  t1   │   环！死锁
+└───────────────┘            └─────────────┘
+</code></pre><p><strong>关系表负责&quot;查户口&quot;，等待图负责&quot;抓现行&quot;。</strong> 关系表回答&quot;锁在谁手里&quot;，图回答&quot;谁在等谁&quot;，两者缺一不可。</p>
+<hr>
+<h2 id="三hook不改一行业务代码就拿到锁操作">三、Hook：不改一行业务代码就拿到锁操作</h2>
+<p>难点来了：<code>pthread_mutex_lock</code> 是系统库函数，我怎么在<strong>不改业务代码</strong>的前提下，在它前后插一段自己的逻辑？</p>
+<p>答案是用 <code>dlsym</code> 把原函数&quot;偷&quot;出来，然后<strong>用同名函数覆盖它</strong>。</p>
+<h3 id="31-原理rtld_next">3.1 原理：RTLD_NEXT</h3>
+<p><code>dlsym(RTLD_NEXT, &quot;pthread_mutex_lock&quot;)</code> 的含义是：<strong>在我这个模块之后</strong>的库搜索顺序里，找 <code>pthread_mutex_lock</code> 的定义。</p>
+<p>我们自己的程序定义了 <code>pthread_mutex_lock</code>，它就排在搜索顺序的最前面；<code>RTLD_NEXT</code> 跳过我们自己，找到 glibc 里的真身。</p>
+<div class="highlight"><pre tabindex="0" class="chroma"><code class="language-c" data-lang="c"><span class="line"><span class="cl"><span class="cp">#define _GNU_SOURCE              </span><span class="c1">// RTLD_NEXT 需要它
+</span></span></span><span class="line"><span class="cl"><span class="cp">#include</span> <span class="cpf">&lt;dlfcn.h&gt;</span><span class="cp">
+</span></span></span><span class="line"><span class="cl">
+</span></span><span class="line"><span class="cl"><span class="k">typedef</span> <span class="nf">int</span> <span class="p">(</span><span class="o">*</span><span class="kt">pthread_mutex_lock_t</span><span class="p">)(</span><span class="kt">pthread_mutex_t</span> <span class="o">*</span><span class="p">);</span>
+</span></span><span class="line"><span class="cl">
+</span></span><span class="line"><span class="cl"><span class="kt">pthread_mutex_lock_t</span> <span class="n">real_lock</span> <span class="o">=</span> <span class="nb">NULL</span><span class="p">;</span>
+</span></span><span class="line"><span class="cl">
+</span></span><span class="line"><span class="cl"><span class="kt">void</span> <span class="nf">init_hook</span><span class="p">(</span><span class="kt">void</span><span class="p">)</span> <span class="p">{</span>
+</span></span><span class="line"><span class="cl">    <span class="n">real_lock</span> <span class="o">=</span> <span class="p">(</span><span class="kt">pthread_mutex_lock_t</span><span class="p">)</span><span class="nf">dlsym</span><span class="p">(</span><span class="n">RTLD_NEXT</span><span class="p">,</span> <span class="s">&#34;pthread_mutex_lock&#34;</span><span class="p">);</span>
+</span></span><span class="line"><span class="cl">    <span class="k">if</span> <span class="p">(</span><span class="n">real_lock</span> <span class="o">==</span> <span class="nb">NULL</span><span class="p">)</span> <span class="p">{</span>
+</span></span><span class="line"><span class="cl">        <span class="nf">fprintf</span><span class="p">(</span><span class="n">stderr</span><span class="p">,</span> <span class="s">&#34;dlsym failed: %s</span><span class="se">\n</span><span class="s">&#34;</span><span class="p">,</span> <span class="nf">dlerror</span><span class="p">());</span>
+</span></span><span class="line"><span class="cl">        <span class="nf">exit</span><span class="p">(</span><span class="mi">1</span><span class="p">);</span>
+</span></span><span class="line"><span class="cl">    <span class="p">}</span>
+</span></span><span class="line"><span class="cl"><span class="p">}</span>
+</span></span><span class="line"><span class="cl">
+</span></span><span class="line"><span class="cl"><span class="kt">int</span> <span class="nf">pthread_mutex_lock</span><span class="p">(</span><span class="kt">pthread_mutex_t</span> <span class="o">*</span><span class="n">mtx</span><span class="p">)</span> <span class="p">{</span>
+</span></span><span class="line"><span class="cl">    <span class="c1">// ... 自己的逻辑（before_lock）
+</span></span></span><span class="line"><span class="cl">    <span class="kt">int</span> <span class="n">ret</span> <span class="o">=</span> <span class="nf">real_lock</span><span class="p">(</span><span class="n">mtx</span><span class="p">);</span>    <span class="c1">// 调真身，不会递归
+</span></span></span><span class="line"><span class="cl">    <span class="c1">// ... 自己的逻辑（after_lock）
+</span></span></span><span class="line"><span class="cl">    <span class="k">return</span> <span class="n">ret</span><span class="p">;</span>
+</span></span><span class="line"><span class="cl"><span class="p">}</span>
+</span></span></code></pre></div><p>三个容易踩的坑：</p>
+<ol>
+<li><strong>不定义 <code>_GNU_SOURCE</code></strong> → <code>RTLD_NEXT</code> 未定义；</li>
+<li><strong>不 <code>#include &lt;dlfcn.h&gt;</code></strong> → <code>implicit declaration of function 'dlsym'</code> 警告，返回值被当成 <code>int</code> 截断，运行时直接段错误；</li>
+<li><strong>glibc 2.34 之前要加 <code>-ldl</code></strong>（之后 <code>libdl</code> 已并入 <code>libc</code>，加了也无害）。</li>
+</ol>
+<p>编译：</p>
+<div class="highlight"><pre tabindex="0" class="chroma"><code class="language-bash" data-lang="bash"><span class="line"><span class="cl">gcc -g -O0 deadlock.c -o deadlock -lpthread -ldl
+</span></span></code></pre></div><h3 id="32-还要-hook-pthread_create">3.2 还要 hook pthread_create</h3>
+<p>环检测的图里，节点是线程。线程从哪来？<code>pthread_create</code>。所以<strong>每创建一个线程，就要往图里加一个节点</strong>：</p>
+<div class="highlight"><pre tabindex="0" class="chroma"><code class="language-c" data-lang="c"><span class="line"><span class="cl"><span class="k">typedef</span> <span class="nf">int</span> <span class="p">(</span><span class="o">*</span><span class="kt">pthread_create_t</span><span class="p">)(</span><span class="kt">pthread_t</span> <span class="o">*</span><span class="p">,</span> <span class="k">const</span> <span class="kt">pthread_attr_t</span> <span class="o">*</span><span class="p">,</span>
+</span></span><span class="line"><span class="cl">                                <span class="kt">void</span> <span class="o">*</span><span class="p">(</span><span class="o">*</span><span class="p">)(</span><span class="kt">void</span> <span class="o">*</span><span class="p">),</span> <span class="kt">void</span> <span class="o">*</span><span class="p">);</span>
+</span></span><span class="line"><span class="cl">
+</span></span><span class="line"><span class="cl"><span class="kt">pthread_create_t</span> <span class="n">real_create</span> <span class="o">=</span> <span class="nb">NULL</span><span class="p">;</span>
+</span></span><span class="line"><span class="cl">
+</span></span><span class="line"><span class="cl"><span class="kt">int</span> <span class="nf">pthread_create</span><span class="p">(</span><span class="kt">pthread_t</span> <span class="o">*</span><span class="n">th</span><span class="p">,</span> <span class="k">const</span> <span class="kt">pthread_attr_t</span> <span class="o">*</span><span class="n">attr</span><span class="p">,</span>
+</span></span><span class="line"><span class="cl">                   <span class="kt">void</span> <span class="o">*</span><span class="p">(</span><span class="o">*</span><span class="n">start</span><span class="p">)(</span><span class="kt">void</span> <span class="o">*</span><span class="p">),</span> <span class="kt">void</span> <span class="o">*</span><span class="n">arg</span><span class="p">)</span> <span class="p">{</span>
+</span></span><span class="line"><span class="cl">    <span class="kt">int</span> <span class="n">ret</span> <span class="o">=</span> <span class="nf">real_create</span><span class="p">(</span><span class="n">th</span><span class="p">,</span> <span class="n">attr</span><span class="p">,</span> <span class="n">start</span><span class="p">,</span> <span class="n">arg</span><span class="p">);</span>
+</span></span><span class="line"><span class="cl">    <span class="k">if</span> <span class="p">(</span><span class="n">ret</span> <span class="o">==</span> <span class="mi">0</span><span class="p">)</span> <span class="p">{</span>
+</span></span><span class="line"><span class="cl">        <span class="nf">node_add</span><span class="p">(</span><span class="nf">tid_of</span><span class="p">(</span><span class="o">*</span><span class="n">th</span><span class="p">));</span>   <span class="c1">// 新线程出生即入图
+</span></span></span><span class="line"><span class="cl">    <span class="p">}</span>
+</span></span><span class="line"><span class="cl">    <span class="k">return</span> <span class="n">ret</span><span class="p">;</span>
+</span></span><span class="line"><span class="cl"><span class="p">}</span>
+</span></span></code></pre></div><p>顺带一提：<code>main</code> 线程不是 <code>pthread_create</code> 出来的，得在 <code>init_hook()</code> 里手动补一个节点。</p>
+<h3 id="33-一个隐藏的递归陷阱">3.3 一个隐藏的递归陷阱</h3>
+<p>如果我用一把 <code>pthread_mutex_t</code> 来保护关系表和图，那么&quot;加锁&quot;这个动作本身又会触发 hook，hook 里又要加锁……<strong>无限递归</strong>。</p>
+<p>解法很干脆：<strong>内部锁一律用 <code>real_lock</code> 直接调</strong>，绕开自己。</p>
+<div class="highlight"><pre tabindex="0" class="chroma"><code class="language-c" data-lang="c"><span class="line"><span class="cl"><span class="k">static</span> <span class="kt">pthread_mutex_t</span> <span class="n">guard</span> <span class="o">=</span> <span class="n">PTHREAD_MUTEX_INITIALIZER</span><span class="p">;</span>
+</span></span><span class="line"><span class="cl">
+</span></span><span class="line"><span class="cl"><span class="k">static</span> <span class="kr">inline</span> <span class="kt">void</span> <span class="nf">guard_lock</span><span class="p">(</span><span class="kt">void</span><span class="p">)</span>   <span class="p">{</span> <span class="nf">real_lock</span><span class="p">(</span><span class="o">&amp;</span><span class="n">guard</span><span class="p">);</span> <span class="p">}</span>
+</span></span><span class="line"><span class="cl"><span class="k">static</span> <span class="kr">inline</span> <span class="kt">void</span> <span class="nf">guard_unlock</span><span class="p">(</span><span class="kt">void</span><span class="p">)</span> <span class="p">{</span> <span class="nf">real_unlock</span><span class="p">(</span><span class="o">&amp;</span><span class="n">guard</span><span class="p">);</span> <span class="p">}</span>
+</span></span></code></pre></div><hr>
+<h2 id="四数据结构关系表--邻接表">四、数据结构：关系表 + 邻接表</h2>
+<p>先把整个组件的骨架摆出来——四层，从上到下：</p>
+<img title="" src="https://cdn.jsdelivr.net/gh/foolwei-code/pictureBed@main/images/20261214173731351.png" alt="" width="475" data-align="center" />
+<p>业务线程照旧调 <code>lock</code>，钩子层拦下来顺手更新两张表，巡检线程定期把图扫一遍，有问题就打印环路径。下面逐个说数据结构。</p>
+<h3 id="41-关系表">4.1 关系表</h3>
+<div class="highlight"><pre tabindex="0" class="chroma"><code class="language-c" data-lang="c"><span class="line"><span class="cl"><span class="cp">#define MAX_RECORDS 1024
+</span></span></span><span class="line"><span class="cl">
+</span></span><span class="line"><span class="cl"><span class="k">typedef</span> <span class="k">struct</span> <span class="p">{</span>
+</span></span><span class="line"><span class="cl">    <span class="kt">pthread_mutex_t</span> <span class="o">*</span><span class="n">mtx</span><span class="p">;</span>
+</span></span><span class="line"><span class="cl">    <span class="kt">pthread_t</span>        <span class="n">tid</span><span class="p">;</span>
+</span></span><span class="line"><span class="cl">    <span class="kt">int</span>              <span class="n">used</span><span class="p">;</span>
+</span></span><span class="line"><span class="cl"><span class="p">}</span> <span class="kt">relation_t</span><span class="p">;</span>
+</span></span><span class="line"><span class="cl">
+</span></span><span class="line"><span class="cl"><span class="k">static</span> <span class="kt">relation_t</span> <span class="n">relations</span><span class="p">[</span><span class="n">MAX_RECORDS</span><span class="p">];</span>
+</span></span></code></pre></div><p>线性数组，查找 O(n)。生产环境会换成哈希表（以 <code>mutex</code> 指针做 key），但调试组件的锁数量通常就几十上百把，数组足够，而且<strong>没有 malloc、没有额外锁、行为可预测</strong>——这在调试工具里比性能重要得多。</p>
+<h3 id="42-等待图邻接表">4.2 等待图：邻接表</h3>
+<div class="highlight"><pre tabindex="0" class="chroma"><code class="language-c" data-lang="c"><span class="line"><span class="cl"><span class="k">typedef</span> <span class="k">struct</span> <span class="n">edge</span> <span class="p">{</span>
+</span></span><span class="line"><span class="cl">    <span class="kt">unsigned</span> <span class="kt">long</span> <span class="n">to</span><span class="p">;</span>          <span class="c1">// 目标线程
+</span></span></span><span class="line"><span class="cl">    <span class="k">struct</span> <span class="n">edge</span>  <span class="o">*</span><span class="n">next</span><span class="p">;</span>
+</span></span><span class="line"><span class="cl"><span class="p">}</span> <span class="kt">edge_t</span><span class="p">;</span>
+</span></span><span class="line"><span class="cl">
+</span></span><span class="line"><span class="cl"><span class="k">typedef</span> <span class="k">struct</span> <span class="n">node</span> <span class="p">{</span>
+</span></span><span class="line"><span class="cl">    <span class="kt">unsigned</span> <span class="kt">long</span> <span class="n">tid</span><span class="p">;</span>
+</span></span><span class="line"><span class="cl">    <span class="kt">edge_t</span>       <span class="o">*</span><span class="n">edges</span><span class="p">;</span>       <span class="c1">// 出边链表：我在等谁
+</span></span></span><span class="line"><span class="cl">    <span class="kt">int</span>           <span class="n">color</span><span class="p">;</span>       <span class="c1">// 0 未访问 / 1 在栈上 / 2 已完成
+</span></span></span><span class="line"><span class="cl">    <span class="k">struct</span> <span class="n">node</span>  <span class="o">*</span><span class="n">next</span><span class="p">;</span>
+</span></span><span class="line"><span class="cl"><span class="p">}</span> <span class="kt">node_t</span><span class="p">;</span>
+</span></span></code></pre></div><p>几个设计选择值得说明：</p>
+<p><strong>用 <code>pthread_t</code> 的数值当节点 ID</strong>，而不是另外编号。glibc 上 <code>pthread_t</code> 就是 <code>unsigned long</code>，直接当 ID 用，省掉&quot;tid → 节点编号&quot;的二次映射，打印出来也直观。</p>
+<p><strong>边用 <code>to</code> 存对方 tid</strong>，而不是存 <code>node_t*</code> 指针。虽然慢一点（要再查一次节点），但<strong>节点增删不会让边变成野指针</strong>，调试组件里这种健壮性很值。</p>
+<p><strong>每条边都是&quot;我在等&quot;，所以只需要出边</strong>——不需要反向边。</p>
+<hr>
+<h2 id="五三个原语落地">五、三个原语落地</h2>
+<h3 id="51-before_lock">5.1 before_lock</h3>
+<div class="highlight"><pre tabindex="0" class="chroma"><code class="language-c" data-lang="c"><span class="line"><span class="cl"><span class="kt">int</span> <span class="nf">pthread_mutex_lock</span><span class="p">(</span><span class="kt">pthread_mutex_t</span> <span class="o">*</span><span class="n">mtx</span><span class="p">)</span> <span class="p">{</span>
+</span></span><span class="line"><span class="cl">    <span class="kt">unsigned</span> <span class="kt">long</span> <span class="n">self</span> <span class="o">=</span> <span class="nf">tid_of</span><span class="p">(</span><span class="nf">pthread_self</span><span class="p">());</span>
+</span></span><span class="line"><span class="cl">    <span class="kt">pthread_t</span> <span class="n">holder</span><span class="p">;</span>
+</span></span><span class="line"><span class="cl">
+</span></span><span class="line"><span class="cl">    <span class="nf">guard_lock</span><span class="p">();</span>
+</span></span><span class="line"><span class="cl">    <span class="k">if</span> <span class="p">(</span><span class="nf">relation_find</span><span class="p">(</span><span class="n">mtx</span><span class="p">,</span> <span class="o">&amp;</span><span class="n">holder</span><span class="p">))</span> <span class="p">{</span>
+</span></span><span class="line"><span class="cl">        <span class="c1">// 锁已被占：我即将等 holder，记一条边
+</span></span></span><span class="line"><span class="cl">        <span class="nf">edge_add</span><span class="p">(</span><span class="n">self</span><span class="p">,</span> <span class="nf">tid_of</span><span class="p">(</span><span class="n">holder</span><span class="p">));</span>
+</span></span><span class="line"><span class="cl">    <span class="p">}</span>
+</span></span><span class="line"><span class="cl">    <span class="nf">guard_unlock</span><span class="p">();</span>
+</span></span><span class="line"><span class="cl">
+</span></span><span class="line"><span class="cl">    <span class="kt">int</span> <span class="n">ret</span> <span class="o">=</span> <span class="nf">real_lock</span><span class="p">(</span><span class="n">mtx</span><span class="p">);</span>        <span class="c1">// 真正阻塞在这里
+</span></span></span><span class="line"><span class="cl">
+</span></span><span class="line"><span class="cl">    <span class="k">if</span> <span class="p">(</span><span class="n">ret</span> <span class="o">==</span> <span class="mi">0</span><span class="p">)</span> <span class="p">{</span>
+</span></span><span class="line"><span class="cl">        <span class="nf">guard_lock</span><span class="p">();</span>
+</span></span><span class="line"><span class="cl">        <span class="nf">relation_add</span><span class="p">(</span><span class="n">mtx</span><span class="p">,</span> <span class="nf">pthread_self</span><span class="p">());</span>  <span class="c1">// 我成了新主人
+</span></span></span><span class="line"><span class="cl">        <span class="nf">edge_clear</span><span class="p">(</span><span class="n">self</span><span class="p">);</span>                   <span class="c1">// 我不再等任何人了
+</span></span></span><span class="line"><span class="cl">        <span class="nf">guard_unlock</span><span class="p">();</span>
+</span></span><span class="line"><span class="cl">    <span class="p">}</span>
+</span></span><span class="line"><span class="cl">    <span class="k">return</span> <span class="n">ret</span><span class="p">;</span>
+</span></span><span class="line"><span class="cl"><span class="p">}</span>
+</span></span></code></pre></div><p>注意顺序：<strong>先查表、再真加锁</strong>。这个顺序不能反——一旦 <code>real_lock</code> 阻塞了，我们就再也没有机会记录&quot;我在等谁&quot;了。</p>
+<h3 id="52-after_lock-里的-edge_clear">5.2 after_lock 里的 <code>edge_clear</code></h3>
+<p><code>after_lock</code> 时要删掉自己的等待边。教科书式写法是删&quot;<code>self → holder</code> 那一条&quot;，但我这里直接<strong>清空 <code>self</code> 的所有出边</strong>：</p>
+<p>理由很硬：<strong>一个线程同一时刻最多只可能在等一把锁</strong>。它卡在 <code>real_lock</code> 里，物理上不可能同时在等第二把。所以&quot;删掉具体那条&quot;和&quot;全删&quot;等价，而全删不需要在 <code>before_lock</code> 里额外记一个 <code>pending_holder</code> 变量，少一个状态就少一类 bug。</p>
+<h3 id="53-after_unlock为什么必须在-unlock-之前删">5.3 after_unlock：为什么必须在 unlock 之前删</h3>
+<div class="highlight"><pre tabindex="0" class="chroma"><code class="language-c" data-lang="c"><span class="line"><span class="cl"><span class="kt">int</span> <span class="nf">pthread_mutex_unlock</span><span class="p">(</span><span class="kt">pthread_mutex_t</span> <span class="o">*</span><span class="n">mtx</span><span class="p">)</span> <span class="p">{</span>
+</span></span><span class="line"><span class="cl">    <span class="nf">guard_lock</span><span class="p">();</span>
+</span></span><span class="line"><span class="cl">    <span class="nf">relation_del</span><span class="p">(</span><span class="n">mtx</span><span class="p">);</span>          <span class="c1">// 先摘关系
+</span></span></span><span class="line"><span class="cl">    <span class="nf">guard_unlock</span><span class="p">();</span>
+</span></span><span class="line"><span class="cl">
+</span></span><span class="line"><span class="cl">    <span class="k">return</span> <span class="nf">real_unlock</span><span class="p">(</span><span class="n">mtx</span><span class="p">);</span>    <span class="c1">// 再真释放
+</span></span></span><span class="line"><span class="cl"><span class="p">}</span>
+</span></span></code></pre></div><p>如果反过来——先 <code>real_unlock</code> 再删关系——会有一个很隐蔽的竞态：</p>
+<pre tabindex="0"><code>T1: real_unlock(mtx)              // 锁已释放，但关系表还写着 mtx→T1
+T2: lock(mtx) 成功
+T2: relation_add(mtx, T2)         // 关系表: mtx→T2
+T1: relation_del(mtx)             // 把 T2 的记录删了！
+</code></pre><p>结果 <code>mtx</code> 明明被 T2 持有着，关系表里却查不到人。之后谁再等这把锁都不会加边，<strong>真正的死锁被漏检</strong>。</p>
+<p>先删后放，虽然留下一个极小的&quot;锁还被占着但表里查不到&quot;的窗口（漏一条边，但不会误删别人的记录），在检测组件里这个取舍是划算的：<strong>宁可漏报，不可误删状态</strong>。</p>
+<h3 id="54-已经覆盖不到的角落">5.4 已经覆盖不到的角落</h3>
+<p>这个组件 hook 的是 <code>pthread_mutex_lock/unlock</code>，所以：</p>
+<ul>
+<li>✅ C++ 的 <code>std::mutex</code>（glibc 下底层就是 <code>pthread_mutex_lock</code>）；</li>
+<li>❌ <code>pthread_mutex_trylock</code>（没阻塞，不构成等待，其实也不需要）；</li>
+<li>❌ <code>pthread_cond_wait</code>（会先释放锁再阻塞，语义复杂，得单独 hook）；</li>
+<li>❌ <code>pthread_rwlock_*</code>、<code>pthread_spin_*</code>、原子自旋锁（要各自 hook）；</li>
+<li>⚠️ <code>PTHREAD_MUTEX_RECURSIVE</code> 递归锁会自己等自己，产生 <code>self → self</code> 的假环。</li>
+</ul>
+<hr>
+<h2 id="六环检测dfs-三色标记">六、环检测：DFS 三色标记</h2>
+<h3 id="61-为什么不能用访问过就是环">6.1 为什么不能用&quot;访问过就是环&quot;</h3>
+<p>朴素的 DFS 有个坑：<code>t1 → t2 → t3</code> 和 <code>t1 → t3</code> 这两条路径，<code>t3</code> 会被访问两次，但它并不在环上。<strong>&ldquo;被访问过&rdquo; ≠ &ldquo;在当前路径上&rdquo;</strong>。</p>
+<p>所以要区分三种状态：</p>
+<table>
+  <thead>
+      <tr>
+          <th>color</th>
+          <th>含义</th>
+      </tr>
+  </thead>
+  <tbody>
+      <tr>
+          <td>0</td>
+          <td>没访问过</td>
+      </tr>
+      <tr>
+          <td>1</td>
+          <td><strong>正在当前 DFS 栈上</strong>（灰色）</td>
+      </tr>
+      <tr>
+          <td>2</td>
+          <td>这条分支已经彻底搜完（黑色）</td>
+      </tr>
+  </tbody>
+</table>
+<p><strong>只有撞到灰色节点才是环</strong>——因为灰色意味着&quot;它是我祖先&quot;，我能走回自己。</p>
+<img title="" src="https://cdn.jsdelivr.net/gh/foolwei-code/pictureBed@main/images/20261214173734106.png" alt="" width="465" data-align="center" />
+<p>图上 <code>v1 → v2 → v3 → v4</code> 一路都是灰色（在搜索栈上），走到 <code>v4</code> 时顺着回边摸回 <code>v2</code>——<code>v2</code> 还是灰的，说明这条路径能绕回自己，环成立，也就是 <code>v2 → v3 → v4 → v2</code>。</p>
+<p><code>v5</code> 一直是白的（还没访问），<code>v1</code> 在回溯完成后会变黑（这条分支搜干净了，没有环）。<strong>灰和白都&quot;被访问过&quot;，但只有灰在栈上</strong>——这就是不能用布尔数组代替三色的原因。</p>
+<h3 id="62-实现">6.2 实现</h3>
+<div class="highlight"><pre tabindex="0" class="chroma"><code class="language-c" data-lang="c"><span class="line"><span class="cl"><span class="k">static</span> <span class="kt">unsigned</span> <span class="kt">long</span> <span class="n">dfs_path</span><span class="p">[</span><span class="n">MAX_RECORDS</span><span class="p">];</span>
+</span></span><span class="line"><span class="cl"><span class="k">static</span> <span class="kt">int</span>  <span class="n">dfs_len</span><span class="p">;</span>
+</span></span><span class="line"><span class="cl"><span class="k">static</span> <span class="kt">int</span>  <span class="n">cycle_found</span><span class="p">;</span>
+</span></span><span class="line"><span class="cl">
+</span></span><span class="line"><span class="cl"><span class="k">static</span> <span class="kt">int</span> <span class="nf">dfs</span><span class="p">(</span><span class="kt">node_t</span> <span class="o">*</span><span class="n">n</span><span class="p">)</span> <span class="p">{</span>
+</span></span><span class="line"><span class="cl">    <span class="n">n</span><span class="o">-&gt;</span><span class="n">color</span> <span class="o">=</span> <span class="mi">1</span><span class="p">;</span>                          <span class="c1">// 入栈，变灰
+</span></span></span><span class="line"><span class="cl">    <span class="n">dfs_path</span><span class="p">[</span><span class="n">dfs_len</span><span class="o">++</span><span class="p">]</span> <span class="o">=</span> <span class="n">n</span><span class="o">-&gt;</span><span class="n">tid</span><span class="p">;</span>
+</span></span><span class="line"><span class="cl">
+</span></span><span class="line"><span class="cl">    <span class="k">for</span> <span class="p">(</span><span class="kt">edge_t</span> <span class="o">*</span><span class="n">e</span> <span class="o">=</span> <span class="n">n</span><span class="o">-&gt;</span><span class="n">edges</span><span class="p">;</span> <span class="n">e</span><span class="p">;</span> <span class="n">e</span> <span class="o">=</span> <span class="n">e</span><span class="o">-&gt;</span><span class="n">next</span><span class="p">)</span> <span class="p">{</span>
+</span></span><span class="line"><span class="cl">        <span class="kt">node_t</span> <span class="o">*</span><span class="n">m</span> <span class="o">=</span> <span class="nf">node_find</span><span class="p">(</span><span class="n">e</span><span class="o">-&gt;</span><span class="n">to</span><span class="p">);</span>
+</span></span><span class="line"><span class="cl">        <span class="k">if</span> <span class="p">(</span><span class="n">m</span> <span class="o">==</span> <span class="nb">NULL</span><span class="p">)</span> <span class="k">continue</span><span class="p">;</span>
+</span></span><span class="line"><span class="cl">
+</span></span><span class="line"><span class="cl">        <span class="k">if</span> <span class="p">(</span><span class="n">m</span><span class="o">-&gt;</span><span class="n">color</span> <span class="o">==</span> <span class="mi">1</span><span class="p">)</span> <span class="p">{</span>               <span class="c1">// 撞到灰色 → 找到环
+</span></span></span><span class="line"><span class="cl">            <span class="kt">int</span> <span class="n">start</span> <span class="o">=</span> <span class="mi">0</span><span class="p">;</span>
+</span></span><span class="line"><span class="cl">            <span class="k">for</span> <span class="p">(</span><span class="kt">int</span> <span class="n">i</span> <span class="o">=</span> <span class="mi">0</span><span class="p">;</span> <span class="n">i</span> <span class="o">&lt;</span> <span class="n">dfs_len</span><span class="p">;</span> <span class="n">i</span><span class="o">++</span><span class="p">)</span>
+</span></span><span class="line"><span class="cl">                <span class="k">if</span> <span class="p">(</span><span class="n">dfs_path</span><span class="p">[</span><span class="n">i</span><span class="p">]</span> <span class="o">==</span> <span class="n">m</span><span class="o">-&gt;</span><span class="n">tid</span><span class="p">)</span> <span class="p">{</span> <span class="n">start</span> <span class="o">=</span> <span class="n">i</span><span class="p">;</span> <span class="k">break</span><span class="p">;</span> <span class="p">}</span>
+</span></span><span class="line"><span class="cl">
+</span></span><span class="line"><span class="cl">            <span class="nf">printf</span><span class="p">(</span><span class="s">&#34;</span><span class="se">\n</span><span class="s">========== 检测到死锁 ==========</span><span class="se">\n</span><span class="s">&#34;</span><span class="p">);</span>
+</span></span><span class="line"><span class="cl">            <span class="nf">printf</span><span class="p">(</span><span class="s">&#34;环路径: &#34;</span><span class="p">);</span>
+</span></span><span class="line"><span class="cl">            <span class="k">for</span> <span class="p">(</span><span class="kt">int</span> <span class="n">i</span> <span class="o">=</span> <span class="n">start</span><span class="p">;</span> <span class="n">i</span> <span class="o">&lt;</span> <span class="n">dfs_len</span><span class="p">;</span> <span class="n">i</span><span class="o">++</span><span class="p">)</span>
+</span></span><span class="line"><span class="cl">                <span class="nf">printf</span><span class="p">(</span><span class="s">&#34;t%lu -&gt; &#34;</span><span class="p">,</span> <span class="n">dfs_path</span><span class="p">[</span><span class="n">i</span><span class="p">]);</span>
+</span></span><span class="line"><span class="cl">            <span class="nf">printf</span><span class="p">(</span><span class="s">&#34;t%lu</span><span class="se">\n</span><span class="s">&#34;</span><span class="p">,</span> <span class="n">m</span><span class="o">-&gt;</span><span class="n">tid</span><span class="p">);</span>
+</span></span><span class="line"><span class="cl">            <span class="nf">printf</span><span class="p">(</span><span class="s">&#34;共 %d 个线程互相等待</span><span class="se">\n</span><span class="s">&#34;</span><span class="p">,</span> <span class="n">dfs_len</span> <span class="o">-</span> <span class="n">start</span><span class="p">);</span>
+</span></span><span class="line"><span class="cl">            <span class="nf">printf</span><span class="p">(</span><span class="s">&#34;================================</span><span class="se">\n</span><span class="s">&#34;</span><span class="p">);</span>
+</span></span><span class="line"><span class="cl">
+</span></span><span class="line"><span class="cl">            <span class="n">cycle_found</span> <span class="o">=</span> <span class="mi">1</span><span class="p">;</span>
+</span></span><span class="line"><span class="cl">            <span class="n">dfs_len</span><span class="o">--</span><span class="p">;</span>
+</span></span><span class="line"><span class="cl">            <span class="n">n</span><span class="o">-&gt;</span><span class="n">color</span> <span class="o">=</span> <span class="mi">2</span><span class="p">;</span>
+</span></span><span class="line"><span class="cl">            <span class="k">return</span> <span class="mi">1</span><span class="p">;</span>
+</span></span><span class="line"><span class="cl">        <span class="p">}</span>
+</span></span><span class="line"><span class="cl">
+</span></span><span class="line"><span class="cl">        <span class="k">if</span> <span class="p">(</span><span class="n">m</span><span class="o">-&gt;</span><span class="n">color</span> <span class="o">==</span> <span class="mi">0</span> <span class="o">&amp;&amp;</span> <span class="nf">dfs</span><span class="p">(</span><span class="n">m</span><span class="p">))</span> <span class="p">{</span>     <span class="c1">// 深搜，找到就一路返回
+</span></span></span><span class="line"><span class="cl">            <span class="n">dfs_len</span><span class="o">--</span><span class="p">;</span>
+</span></span><span class="line"><span class="cl">            <span class="n">n</span><span class="o">-&gt;</span><span class="n">color</span> <span class="o">=</span> <span class="mi">2</span><span class="p">;</span>
+</span></span><span class="line"><span class="cl">            <span class="k">return</span> <span class="mi">1</span><span class="p">;</span>
+</span></span><span class="line"><span class="cl">        <span class="p">}</span>
+</span></span><span class="line"><span class="cl">    <span class="p">}</span>
+</span></span><span class="line"><span class="cl">
+</span></span><span class="line"><span class="cl">    <span class="n">dfs_len</span><span class="o">--</span><span class="p">;</span>                             <span class="c1">// 出栈
+</span></span></span><span class="line"><span class="cl">    <span class="n">n</span><span class="o">-&gt;</span><span class="n">color</span> <span class="o">=</span> <span class="mi">2</span><span class="p">;</span>                          <span class="c1">// 搜完，变黑
+</span></span></span><span class="line"><span class="cl">    <span class="k">return</span> <span class="mi">0</span><span class="p">;</span>
+</span></span><span class="line"><span class="cl"><span class="p">}</span>
+</span></span></code></pre></div><p><code>dfs_path</code> 是那条&quot;当前路径&quot;，撞到灰色节点时，从栈里找到它的位置，<strong>截取 <code>[start, dfs_len)</code> 这一段就是环</strong>，前面那些只是通往环的引线。</p>
+<h3 id="63-检测线程周期性巡检">6.3 检测线程：周期性巡检</h3>
+<div class="highlight"><pre tabindex="0" class="chroma"><code class="language-c" data-lang="c"><span class="line"><span class="cl"><span class="k">static</span> <span class="kt">void</span> <span class="o">*</span><span class="nf">detector_thread</span><span class="p">(</span><span class="kt">void</span> <span class="o">*</span><span class="n">arg</span><span class="p">)</span> <span class="p">{</span>
+</span></span><span class="line"><span class="cl">    <span class="k">while</span> <span class="p">(</span><span class="mi">1</span><span class="p">)</span> <span class="p">{</span>
+</span></span><span class="line"><span class="cl">        <span class="nf">sleep</span><span class="p">(</span><span class="n">DETECT_INTERVAL</span><span class="p">);</span>      <span class="c1">// 默认 5 秒
+</span></span></span><span class="line"><span class="cl">        <span class="nf">guard_lock</span><span class="p">();</span>
+</span></span><span class="line"><span class="cl">        <span class="nf">detect_once</span><span class="p">();</span>
+</span></span><span class="line"><span class="cl">        <span class="nf">guard_unlock</span><span class="p">();</span>
+</span></span><span class="line"><span class="cl">    <span class="p">}</span>
+</span></span><span class="line"><span class="cl">    <span class="k">return</span> <span class="nb">NULL</span><span class="p">;</span>
+</span></span><span class="line"><span class="cl"><span class="p">}</span>
+</span></span><span class="line"><span class="cl">
+</span></span><span class="line"><span class="cl"><span class="k">static</span> <span class="kt">void</span> <span class="nf">detect_once</span><span class="p">(</span><span class="kt">void</span><span class="p">)</span> <span class="p">{</span>
+</span></span><span class="line"><span class="cl">    <span class="k">for</span> <span class="p">(</span><span class="kt">node_t</span> <span class="o">*</span><span class="n">n</span> <span class="o">=</span> <span class="n">graph_head</span><span class="p">;</span> <span class="n">n</span><span class="p">;</span> <span class="n">n</span> <span class="o">=</span> <span class="n">n</span><span class="o">-&gt;</span><span class="n">next</span><span class="p">)</span>
+</span></span><span class="line"><span class="cl">        <span class="n">n</span><span class="o">-&gt;</span><span class="n">color</span> <span class="o">=</span> <span class="mi">0</span><span class="p">;</span>                <span class="c1">// 每轮必须重置！
+</span></span></span><span class="line"><span class="cl">    <span class="n">dfs_len</span> <span class="o">=</span> <span class="mi">0</span><span class="p">;</span>
+</span></span><span class="line"><span class="cl">    <span class="n">cycle_found</span> <span class="o">=</span> <span class="mi">0</span><span class="p">;</span>
+</span></span><span class="line"><span class="cl">
+</span></span><span class="line"><span class="cl">    <span class="k">for</span> <span class="p">(</span><span class="kt">node_t</span> <span class="o">*</span><span class="n">n</span> <span class="o">=</span> <span class="n">graph_head</span><span class="p">;</span> <span class="n">n</span> <span class="o">&amp;&amp;</span> <span class="o">!</span><span class="n">cycle_found</span><span class="p">;</span> <span class="n">n</span> <span class="o">=</span> <span class="n">n</span><span class="o">-&gt;</span><span class="n">next</span><span class="p">)</span>
+</span></span><span class="line"><span class="cl">        <span class="k">if</span> <span class="p">(</span><span class="n">n</span><span class="o">-&gt;</span><span class="n">color</span> <span class="o">==</span> <span class="mi">0</span><span class="p">)</span> <span class="nf">dfs</span><span class="p">(</span><span class="n">n</span><span class="p">);</span>
+</span></span><span class="line"><span class="cl">
+</span></span><span class="line"><span class="cl">    <span class="k">if</span> <span class="p">(</span><span class="o">!</span><span class="n">cycle_found</span><span class="p">)</span>
+</span></span><span class="line"><span class="cl">        <span class="nf">printf</span><span class="p">(</span><span class="s">&#34;[detector] 本轮扫描完成，未发现环</span><span class="se">\n</span><span class="s">&#34;</span><span class="p">);</span>
+</span></span><span class="line"><span class="cl"><span class="p">}</span>
+</span></span></code></pre></div><p>两个细节：</p>
+<ul>
+<li><strong>每轮开始必须把所有 <code>color</code> 归零</strong>，否则第二轮会把上一轮的黑点当成&quot;已搜完&quot;，直接漏掉全部环；</li>
+<li>从<strong>每个</strong>未访问节点起一次 DFS，因为图可能不连通，死锁也可能只发生在某个角落。</li>
+</ul>
+<p>用独立线程周期巡检，而不是在每次加锁时同步检测，是权衡的结果：加锁是热路径，多一次全图 DFS 会把性能拖垮；而死锁一旦形成就<strong>永久存在</strong>，晚 5 秒发现完全可以接受。</p>
+<hr>
+<h2 id="七完整代码">七、完整代码</h2>
+<div class="highlight"><pre tabindex="0" class="chroma"><code class="language-c" data-lang="c"><span class="line"><span class="cl"><span class="cp">#define _GNU_SOURCE
+</span></span></span><span class="line"><span class="cl"><span class="cp">#include</span> <span class="cpf">&lt;dlfcn.h&gt;</span><span class="cp">
+</span></span></span><span class="line"><span class="cl"><span class="cp">#include</span> <span class="cpf">&lt;pthread.h&gt;</span><span class="cp">
+</span></span></span><span class="line"><span class="cl"><span class="cp">#include</span> <span class="cpf">&lt;stdint.h&gt;</span><span class="cp">
+</span></span></span><span class="line"><span class="cl"><span class="cp">#include</span> <span class="cpf">&lt;stdio.h&gt;</span><span class="cp">
+</span></span></span><span class="line"><span class="cl"><span class="cp">#include</span> <span class="cpf">&lt;stdlib.h&gt;</span><span class="cp">
+</span></span></span><span class="line"><span class="cl"><span class="cp">#include</span> <span class="cpf">&lt;unistd.h&gt;</span><span class="cp">
+</span></span></span><span class="line"><span class="cl">
+</span></span><span class="line"><span class="cl"><span class="cp">#define MAX_RECORDS      1024
+</span></span></span><span class="line"><span class="cl"><span class="cp">#define DETECT_INTERVAL  5
+</span></span></span><span class="line"><span class="cl">
+</span></span><span class="line"><span class="cl"><span class="cm">/* ---------------- 1. 原始函数指针 ---------------- */</span>
+</span></span><span class="line"><span class="cl"><span class="k">typedef</span> <span class="nf">int</span> <span class="p">(</span><span class="o">*</span><span class="kt">pthread_mutex_lock_t</span><span class="p">)(</span><span class="kt">pthread_mutex_t</span> <span class="o">*</span><span class="p">);</span>
+</span></span><span class="line"><span class="cl"><span class="k">typedef</span> <span class="nf">int</span> <span class="p">(</span><span class="o">*</span><span class="kt">pthread_mutex_unlock_t</span><span class="p">)(</span><span class="kt">pthread_mutex_t</span> <span class="o">*</span><span class="p">);</span>
+</span></span><span class="line"><span class="cl"><span class="k">typedef</span> <span class="nf">int</span> <span class="p">(</span><span class="o">*</span><span class="kt">pthread_create_t</span><span class="p">)(</span><span class="kt">pthread_t</span> <span class="o">*</span><span class="p">,</span> <span class="k">const</span> <span class="kt">pthread_attr_t</span> <span class="o">*</span><span class="p">,</span>
+</span></span><span class="line"><span class="cl">                                <span class="kt">void</span> <span class="o">*</span><span class="p">(</span><span class="o">*</span><span class="p">)(</span><span class="kt">void</span> <span class="o">*</span><span class="p">),</span> <span class="kt">void</span> <span class="o">*</span><span class="p">);</span>
+</span></span><span class="line"><span class="cl">
+</span></span><span class="line"><span class="cl"><span class="k">static</span> <span class="kt">pthread_mutex_lock_t</span>   <span class="n">real_lock</span>   <span class="o">=</span> <span class="nb">NULL</span><span class="p">;</span>
+</span></span><span class="line"><span class="cl"><span class="k">static</span> <span class="kt">pthread_mutex_unlock_t</span> <span class="n">real_unlock</span> <span class="o">=</span> <span class="nb">NULL</span><span class="p">;</span>
+</span></span><span class="line"><span class="cl"><span class="k">static</span> <span class="kt">pthread_create_t</span>       <span class="n">real_create</span> <span class="o">=</span> <span class="nb">NULL</span><span class="p">;</span>
+</span></span><span class="line"><span class="cl">
+</span></span><span class="line"><span class="cl"><span class="cm">/* ---------------- 2. 内部保护锁 ---------------- */</span>
+</span></span><span class="line"><span class="cl"><span class="k">static</span> <span class="kt">pthread_mutex_t</span> <span class="n">guard</span> <span class="o">=</span> <span class="n">PTHREAD_MUTEX_INITIALIZER</span><span class="p">;</span>
+</span></span><span class="line"><span class="cl">
+</span></span><span class="line"><span class="cl"><span class="k">static</span> <span class="kr">inline</span> <span class="kt">void</span> <span class="nf">guard_lock</span><span class="p">(</span><span class="kt">void</span><span class="p">)</span>   <span class="p">{</span> <span class="nf">real_lock</span><span class="p">(</span><span class="o">&amp;</span><span class="n">guard</span><span class="p">);</span> <span class="p">}</span>
+</span></span><span class="line"><span class="cl"><span class="k">static</span> <span class="kr">inline</span> <span class="kt">void</span> <span class="nf">guard_unlock</span><span class="p">(</span><span class="kt">void</span><span class="p">)</span> <span class="p">{</span> <span class="nf">real_unlock</span><span class="p">(</span><span class="o">&amp;</span><span class="n">guard</span><span class="p">);</span> <span class="p">}</span>
+</span></span><span class="line"><span class="cl">
+</span></span><span class="line"><span class="cl"><span class="k">static</span> <span class="kr">inline</span> <span class="kt">unsigned</span> <span class="kt">long</span> <span class="nf">tid_of</span><span class="p">(</span><span class="kt">pthread_t</span> <span class="n">t</span><span class="p">)</span> <span class="p">{</span> <span class="k">return</span> <span class="p">(</span><span class="kt">unsigned</span> <span class="kt">long</span><span class="p">)</span><span class="n">t</span><span class="p">;</span> <span class="p">}</span>
+</span></span><span class="line"><span class="cl">
+</span></span><span class="line"><span class="cl"><span class="cm">/* ---------------- 3. 关系表: mutex -&gt; tid ---------------- */</span>
+</span></span><span class="line"><span class="cl"><span class="k">typedef</span> <span class="k">struct</span> <span class="p">{</span>
+</span></span><span class="line"><span class="cl">    <span class="kt">pthread_mutex_t</span> <span class="o">*</span><span class="n">mtx</span><span class="p">;</span>
+</span></span><span class="line"><span class="cl">    <span class="kt">pthread_t</span>        <span class="n">tid</span><span class="p">;</span>
+</span></span><span class="line"><span class="cl">    <span class="kt">int</span>              <span class="n">used</span><span class="p">;</span>
+</span></span><span class="line"><span class="cl"><span class="p">}</span> <span class="kt">relation_t</span><span class="p">;</span>
+</span></span><span class="line"><span class="cl">
+</span></span><span class="line"><span class="cl"><span class="k">static</span> <span class="kt">relation_t</span> <span class="n">relations</span><span class="p">[</span><span class="n">MAX_RECORDS</span><span class="p">];</span>
+</span></span><span class="line"><span class="cl">
+</span></span><span class="line"><span class="cl"><span class="k">static</span> <span class="kt">int</span> <span class="nf">relation_find</span><span class="p">(</span><span class="kt">pthread_mutex_t</span> <span class="o">*</span><span class="n">mtx</span><span class="p">,</span> <span class="kt">pthread_t</span> <span class="o">*</span><span class="n">out</span><span class="p">)</span> <span class="p">{</span>
+</span></span><span class="line"><span class="cl">    <span class="k">for</span> <span class="p">(</span><span class="kt">int</span> <span class="n">i</span> <span class="o">=</span> <span class="mi">0</span><span class="p">;</span> <span class="n">i</span> <span class="o">&lt;</span> <span class="n">MAX_RECORDS</span><span class="p">;</span> <span class="n">i</span><span class="o">++</span><span class="p">)</span> <span class="p">{</span>
+</span></span><span class="line"><span class="cl">        <span class="k">if</span> <span class="p">(</span><span class="n">relations</span><span class="p">[</span><span class="n">i</span><span class="p">].</span><span class="n">used</span> <span class="o">&amp;&amp;</span> <span class="n">relations</span><span class="p">[</span><span class="n">i</span><span class="p">].</span><span class="n">mtx</span> <span class="o">==</span> <span class="n">mtx</span><span class="p">)</span> <span class="p">{</span>
+</span></span><span class="line"><span class="cl">            <span class="o">*</span><span class="n">out</span> <span class="o">=</span> <span class="n">relations</span><span class="p">[</span><span class="n">i</span><span class="p">].</span><span class="n">tid</span><span class="p">;</span>
+</span></span><span class="line"><span class="cl">            <span class="k">return</span> <span class="mi">1</span><span class="p">;</span>
+</span></span><span class="line"><span class="cl">        <span class="p">}</span>
+</span></span><span class="line"><span class="cl">    <span class="p">}</span>
+</span></span><span class="line"><span class="cl">    <span class="k">return</span> <span class="mi">0</span><span class="p">;</span>
+</span></span><span class="line"><span class="cl"><span class="p">}</span>
+</span></span><span class="line"><span class="cl">
+</span></span><span class="line"><span class="cl"><span class="k">static</span> <span class="kt">void</span> <span class="nf">relation_add</span><span class="p">(</span><span class="kt">pthread_mutex_t</span> <span class="o">*</span><span class="n">mtx</span><span class="p">,</span> <span class="kt">pthread_t</span> <span class="n">tid</span><span class="p">)</span> <span class="p">{</span>
+</span></span><span class="line"><span class="cl">    <span class="k">for</span> <span class="p">(</span><span class="kt">int</span> <span class="n">i</span> <span class="o">=</span> <span class="mi">0</span><span class="p">;</span> <span class="n">i</span> <span class="o">&lt;</span> <span class="n">MAX_RECORDS</span><span class="p">;</span> <span class="n">i</span><span class="o">++</span><span class="p">)</span> <span class="p">{</span>
+</span></span><span class="line"><span class="cl">        <span class="k">if</span> <span class="p">(</span><span class="n">relations</span><span class="p">[</span><span class="n">i</span><span class="p">].</span><span class="n">used</span> <span class="o">&amp;&amp;</span> <span class="n">relations</span><span class="p">[</span><span class="n">i</span><span class="p">].</span><span class="n">mtx</span> <span class="o">==</span> <span class="n">mtx</span><span class="p">)</span> <span class="p">{</span>
+</span></span><span class="line"><span class="cl">            <span class="n">relations</span><span class="p">[</span><span class="n">i</span><span class="p">].</span><span class="n">tid</span> <span class="o">=</span> <span class="n">tid</span><span class="p">;</span>          <span class="cm">/* 覆盖（正常不会发生） */</span>
+</span></span><span class="line"><span class="cl">            <span class="k">return</span><span class="p">;</span>
+</span></span><span class="line"><span class="cl">        <span class="p">}</span>
+</span></span><span class="line"><span class="cl">    <span class="p">}</span>
+</span></span><span class="line"><span class="cl">    <span class="k">for</span> <span class="p">(</span><span class="kt">int</span> <span class="n">i</span> <span class="o">=</span> <span class="mi">0</span><span class="p">;</span> <span class="n">i</span> <span class="o">&lt;</span> <span class="n">MAX_RECORDS</span><span class="p">;</span> <span class="n">i</span><span class="o">++</span><span class="p">)</span> <span class="p">{</span>
+</span></span><span class="line"><span class="cl">        <span class="k">if</span> <span class="p">(</span><span class="o">!</span><span class="n">relations</span><span class="p">[</span><span class="n">i</span><span class="p">].</span><span class="n">used</span><span class="p">)</span> <span class="p">{</span>
+</span></span><span class="line"><span class="cl">            <span class="n">relations</span><span class="p">[</span><span class="n">i</span><span class="p">].</span><span class="n">mtx</span>  <span class="o">=</span> <span class="n">mtx</span><span class="p">;</span>
+</span></span><span class="line"><span class="cl">            <span class="n">relations</span><span class="p">[</span><span class="n">i</span><span class="p">].</span><span class="n">tid</span>  <span class="o">=</span> <span class="n">tid</span><span class="p">;</span>
+</span></span><span class="line"><span class="cl">            <span class="n">relations</span><span class="p">[</span><span class="n">i</span><span class="p">].</span><span class="n">used</span> <span class="o">=</span> <span class="mi">1</span><span class="p">;</span>
+</span></span><span class="line"><span class="cl">            <span class="k">return</span><span class="p">;</span>
+</span></span><span class="line"><span class="cl">        <span class="p">}</span>
+</span></span><span class="line"><span class="cl">    <span class="p">}</span>
+</span></span><span class="line"><span class="cl">    <span class="nf">fprintf</span><span class="p">(</span><span class="n">stderr</span><span class="p">,</span> <span class="s">&#34;[detector] relation table full</span><span class="se">\n</span><span class="s">&#34;</span><span class="p">);</span>
+</span></span><span class="line"><span class="cl"><span class="p">}</span>
+</span></span><span class="line"><span class="cl">
+</span></span><span class="line"><span class="cl"><span class="k">static</span> <span class="kt">void</span> <span class="nf">relation_del</span><span class="p">(</span><span class="kt">pthread_mutex_t</span> <span class="o">*</span><span class="n">mtx</span><span class="p">)</span> <span class="p">{</span>
+</span></span><span class="line"><span class="cl">    <span class="k">for</span> <span class="p">(</span><span class="kt">int</span> <span class="n">i</span> <span class="o">=</span> <span class="mi">0</span><span class="p">;</span> <span class="n">i</span> <span class="o">&lt;</span> <span class="n">MAX_RECORDS</span><span class="p">;</span> <span class="n">i</span><span class="o">++</span><span class="p">)</span> <span class="p">{</span>
+</span></span><span class="line"><span class="cl">        <span class="k">if</span> <span class="p">(</span><span class="n">relations</span><span class="p">[</span><span class="n">i</span><span class="p">].</span><span class="n">used</span> <span class="o">&amp;&amp;</span> <span class="n">relations</span><span class="p">[</span><span class="n">i</span><span class="p">].</span><span class="n">mtx</span> <span class="o">==</span> <span class="n">mtx</span><span class="p">)</span> <span class="p">{</span>
+</span></span><span class="line"><span class="cl">            <span class="n">relations</span><span class="p">[</span><span class="n">i</span><span class="p">].</span><span class="n">used</span> <span class="o">=</span> <span class="mi">0</span><span class="p">;</span>
+</span></span><span class="line"><span class="cl">            <span class="n">relations</span><span class="p">[</span><span class="n">i</span><span class="p">].</span><span class="n">mtx</span>  <span class="o">=</span> <span class="nb">NULL</span><span class="p">;</span>
+</span></span><span class="line"><span class="cl">            <span class="k">return</span><span class="p">;</span>
+</span></span><span class="line"><span class="cl">        <span class="p">}</span>
+</span></span><span class="line"><span class="cl">    <span class="p">}</span>
+</span></span><span class="line"><span class="cl"><span class="p">}</span>
+</span></span><span class="line"><span class="cl">
+</span></span><span class="line"><span class="cl"><span class="cm">/* ---------------- 4. 等待图: 邻接表 ---------------- */</span>
+</span></span><span class="line"><span class="cl"><span class="k">typedef</span> <span class="k">struct</span> <span class="n">edge</span> <span class="p">{</span>
+</span></span><span class="line"><span class="cl">    <span class="kt">unsigned</span> <span class="kt">long</span> <span class="n">to</span><span class="p">;</span>
+</span></span><span class="line"><span class="cl">    <span class="k">struct</span> <span class="n">edge</span>  <span class="o">*</span><span class="n">next</span><span class="p">;</span>
+</span></span><span class="line"><span class="cl"><span class="p">}</span> <span class="kt">edge_t</span><span class="p">;</span>
+</span></span><span class="line"><span class="cl">
+</span></span><span class="line"><span class="cl"><span class="k">typedef</span> <span class="k">struct</span> <span class="n">node</span> <span class="p">{</span>
+</span></span><span class="line"><span class="cl">    <span class="kt">unsigned</span> <span class="kt">long</span> <span class="n">tid</span><span class="p">;</span>
+</span></span><span class="line"><span class="cl">    <span class="kt">edge_t</span>       <span class="o">*</span><span class="n">edges</span><span class="p">;</span>
+</span></span><span class="line"><span class="cl">    <span class="kt">int</span>           <span class="n">color</span><span class="p">;</span>
+</span></span><span class="line"><span class="cl">    <span class="k">struct</span> <span class="n">node</span>  <span class="o">*</span><span class="n">next</span><span class="p">;</span>
+</span></span><span class="line"><span class="cl"><span class="p">}</span> <span class="kt">node_t</span><span class="p">;</span>
+</span></span><span class="line"><span class="cl">
+</span></span><span class="line"><span class="cl"><span class="k">static</span> <span class="kt">node_t</span> <span class="o">*</span><span class="n">graph_head</span> <span class="o">=</span> <span class="nb">NULL</span><span class="p">;</span>
+</span></span><span class="line"><span class="cl">
+</span></span><span class="line"><span class="cl"><span class="k">static</span> <span class="kt">node_t</span> <span class="o">*</span><span class="nf">node_find</span><span class="p">(</span><span class="kt">unsigned</span> <span class="kt">long</span> <span class="n">tid</span><span class="p">)</span> <span class="p">{</span>
+</span></span><span class="line"><span class="cl">    <span class="k">for</span> <span class="p">(</span><span class="kt">node_t</span> <span class="o">*</span><span class="n">n</span> <span class="o">=</span> <span class="n">graph_head</span><span class="p">;</span> <span class="n">n</span><span class="p">;</span> <span class="n">n</span> <span class="o">=</span> <span class="n">n</span><span class="o">-&gt;</span><span class="n">next</span><span class="p">)</span>
+</span></span><span class="line"><span class="cl">        <span class="k">if</span> <span class="p">(</span><span class="n">n</span><span class="o">-&gt;</span><span class="n">tid</span> <span class="o">==</span> <span class="n">tid</span><span class="p">)</span> <span class="k">return</span> <span class="n">n</span><span class="p">;</span>
+</span></span><span class="line"><span class="cl">    <span class="k">return</span> <span class="nb">NULL</span><span class="p">;</span>
+</span></span><span class="line"><span class="cl"><span class="p">}</span>
+</span></span><span class="line"><span class="cl">
+</span></span><span class="line"><span class="cl"><span class="k">static</span> <span class="kt">node_t</span> <span class="o">*</span><span class="nf">node_add</span><span class="p">(</span><span class="kt">unsigned</span> <span class="kt">long</span> <span class="n">tid</span><span class="p">)</span> <span class="p">{</span>
+</span></span><span class="line"><span class="cl">    <span class="kt">node_t</span> <span class="o">*</span><span class="n">n</span> <span class="o">=</span> <span class="nf">node_find</span><span class="p">(</span><span class="n">tid</span><span class="p">);</span>
+</span></span><span class="line"><span class="cl">    <span class="k">if</span> <span class="p">(</span><span class="n">n</span><span class="p">)</span> <span class="k">return</span> <span class="n">n</span><span class="p">;</span>
+</span></span><span class="line"><span class="cl">    <span class="n">n</span> <span class="o">=</span> <span class="p">(</span><span class="kt">node_t</span> <span class="o">*</span><span class="p">)</span><span class="nf">calloc</span><span class="p">(</span><span class="mi">1</span><span class="p">,</span> <span class="k">sizeof</span><span class="p">(</span><span class="o">*</span><span class="n">n</span><span class="p">));</span>
+</span></span><span class="line"><span class="cl">    <span class="n">n</span><span class="o">-&gt;</span><span class="n">tid</span>  <span class="o">=</span> <span class="n">tid</span><span class="p">;</span>
+</span></span><span class="line"><span class="cl">    <span class="n">n</span><span class="o">-&gt;</span><span class="n">next</span> <span class="o">=</span> <span class="n">graph_head</span><span class="p">;</span>
+</span></span><span class="line"><span class="cl">    <span class="n">graph_head</span> <span class="o">=</span> <span class="n">n</span><span class="p">;</span>
+</span></span><span class="line"><span class="cl">    <span class="k">return</span> <span class="n">n</span><span class="p">;</span>
+</span></span><span class="line"><span class="cl"><span class="p">}</span>
+</span></span><span class="line"><span class="cl">
+</span></span><span class="line"><span class="cl"><span class="k">static</span> <span class="kt">void</span> <span class="nf">edge_add</span><span class="p">(</span><span class="kt">unsigned</span> <span class="kt">long</span> <span class="n">from</span><span class="p">,</span> <span class="kt">unsigned</span> <span class="kt">long</span> <span class="n">to</span><span class="p">)</span> <span class="p">{</span>
+</span></span><span class="line"><span class="cl">    <span class="k">if</span> <span class="p">(</span><span class="n">from</span> <span class="o">==</span> <span class="n">to</span><span class="p">)</span> <span class="k">return</span><span class="p">;</span>                  <span class="cm">/* 自己等自己，无意义 */</span>
+</span></span><span class="line"><span class="cl">    <span class="kt">node_t</span> <span class="o">*</span><span class="n">f</span> <span class="o">=</span> <span class="nf">node_add</span><span class="p">(</span><span class="n">from</span><span class="p">);</span>
+</span></span><span class="line"><span class="cl">    <span class="nf">node_add</span><span class="p">(</span><span class="n">to</span><span class="p">);</span>
+</span></span><span class="line"><span class="cl">    <span class="k">for</span> <span class="p">(</span><span class="kt">edge_t</span> <span class="o">*</span><span class="n">e</span> <span class="o">=</span> <span class="n">f</span><span class="o">-&gt;</span><span class="n">edges</span><span class="p">;</span> <span class="n">e</span><span class="p">;</span> <span class="n">e</span> <span class="o">=</span> <span class="n">e</span><span class="o">-&gt;</span><span class="n">next</span><span class="p">)</span>
+</span></span><span class="line"><span class="cl">        <span class="k">if</span> <span class="p">(</span><span class="n">e</span><span class="o">-&gt;</span><span class="n">to</span> <span class="o">==</span> <span class="n">to</span><span class="p">)</span> <span class="k">return</span><span class="p">;</span>             <span class="cm">/* 边已存在 */</span>
+</span></span><span class="line"><span class="cl">    <span class="kt">edge_t</span> <span class="o">*</span><span class="n">e</span> <span class="o">=</span> <span class="p">(</span><span class="kt">edge_t</span> <span class="o">*</span><span class="p">)</span><span class="nf">calloc</span><span class="p">(</span><span class="mi">1</span><span class="p">,</span> <span class="k">sizeof</span><span class="p">(</span><span class="o">*</span><span class="n">e</span><span class="p">));</span>
+</span></span><span class="line"><span class="cl">    <span class="n">e</span><span class="o">-&gt;</span><span class="n">to</span>   <span class="o">=</span> <span class="n">to</span><span class="p">;</span>
+</span></span><span class="line"><span class="cl">    <span class="n">e</span><span class="o">-&gt;</span><span class="n">next</span> <span class="o">=</span> <span class="n">f</span><span class="o">-&gt;</span><span class="n">edges</span><span class="p">;</span>
+</span></span><span class="line"><span class="cl">    <span class="n">f</span><span class="o">-&gt;</span><span class="n">edges</span> <span class="o">=</span> <span class="n">e</span><span class="p">;</span>
+</span></span><span class="line"><span class="cl"><span class="p">}</span>
+</span></span><span class="line"><span class="cl">
+</span></span><span class="line"><span class="cl"><span class="k">static</span> <span class="kt">void</span> <span class="nf">edge_del</span><span class="p">(</span><span class="kt">unsigned</span> <span class="kt">long</span> <span class="n">from</span><span class="p">,</span> <span class="kt">unsigned</span> <span class="kt">long</span> <span class="n">to</span><span class="p">)</span> <span class="p">{</span>
+</span></span><span class="line"><span class="cl">    <span class="kt">node_t</span> <span class="o">*</span><span class="n">f</span> <span class="o">=</span> <span class="nf">node_find</span><span class="p">(</span><span class="n">from</span><span class="p">);</span>
+</span></span><span class="line"><span class="cl">    <span class="k">if</span> <span class="p">(</span><span class="o">!</span><span class="n">f</span><span class="p">)</span> <span class="k">return</span><span class="p">;</span>
+</span></span><span class="line"><span class="cl">    <span class="kt">edge_t</span> <span class="o">**</span><span class="n">pp</span> <span class="o">=</span> <span class="o">&amp;</span><span class="n">f</span><span class="o">-&gt;</span><span class="n">edges</span><span class="p">;</span>
+</span></span><span class="line"><span class="cl">    <span class="k">while</span> <span class="p">(</span><span class="o">*</span><span class="n">pp</span><span class="p">)</span> <span class="p">{</span>
+</span></span><span class="line"><span class="cl">        <span class="k">if</span> <span class="p">((</span><span class="o">*</span><span class="n">pp</span><span class="p">)</span><span class="o">-&gt;</span><span class="n">to</span> <span class="o">==</span> <span class="n">to</span><span class="p">)</span> <span class="p">{</span>
+</span></span><span class="line"><span class="cl">            <span class="kt">edge_t</span> <span class="o">*</span><span class="n">dead</span> <span class="o">=</span> <span class="o">*</span><span class="n">pp</span><span class="p">;</span>
+</span></span><span class="line"><span class="cl">            <span class="o">*</span><span class="n">pp</span> <span class="o">=</span> <span class="n">dead</span><span class="o">-&gt;</span><span class="n">next</span><span class="p">;</span>
+</span></span><span class="line"><span class="cl">            <span class="nf">free</span><span class="p">(</span><span class="n">dead</span><span class="p">);</span>
+</span></span><span class="line"><span class="cl">            <span class="k">return</span><span class="p">;</span>
+</span></span><span class="line"><span class="cl">        <span class="p">}</span>
+</span></span><span class="line"><span class="cl">        <span class="n">pp</span> <span class="o">=</span> <span class="o">&amp;</span><span class="p">(</span><span class="o">*</span><span class="n">pp</span><span class="p">)</span><span class="o">-&gt;</span><span class="n">next</span><span class="p">;</span>
+</span></span><span class="line"><span class="cl">    <span class="p">}</span>
+</span></span><span class="line"><span class="cl"><span class="p">}</span>
+</span></span><span class="line"><span class="cl">
+</span></span><span class="line"><span class="cl"><span class="k">static</span> <span class="kt">void</span> <span class="nf">edge_clear</span><span class="p">(</span><span class="kt">unsigned</span> <span class="kt">long</span> <span class="n">from</span><span class="p">)</span> <span class="p">{</span>
+</span></span><span class="line"><span class="cl">    <span class="kt">node_t</span> <span class="o">*</span><span class="n">f</span> <span class="o">=</span> <span class="nf">node_find</span><span class="p">(</span><span class="n">from</span><span class="p">);</span>
+</span></span><span class="line"><span class="cl">    <span class="k">if</span> <span class="p">(</span><span class="o">!</span><span class="n">f</span><span class="p">)</span> <span class="k">return</span><span class="p">;</span>
+</span></span><span class="line"><span class="cl">    <span class="k">while</span> <span class="p">(</span><span class="n">f</span><span class="o">-&gt;</span><span class="n">edges</span><span class="p">)</span> <span class="p">{</span>
+</span></span><span class="line"><span class="cl">        <span class="kt">edge_t</span> <span class="o">*</span><span class="n">dead</span> <span class="o">=</span> <span class="n">f</span><span class="o">-&gt;</span><span class="n">edges</span><span class="p">;</span>
+</span></span><span class="line"><span class="cl">        <span class="n">f</span><span class="o">-&gt;</span><span class="n">edges</span> <span class="o">=</span> <span class="n">dead</span><span class="o">-&gt;</span><span class="n">next</span><span class="p">;</span>
+</span></span><span class="line"><span class="cl">        <span class="nf">free</span><span class="p">(</span><span class="n">dead</span><span class="p">);</span>
+</span></span><span class="line"><span class="cl">    <span class="p">}</span>
+</span></span><span class="line"><span class="cl"><span class="p">}</span>
+</span></span><span class="line"><span class="cl">
+</span></span><span class="line"><span class="cl"><span class="cm">/* ---------------- 5. 环检测 ---------------- */</span>
+</span></span><span class="line"><span class="cl"><span class="k">static</span> <span class="kt">unsigned</span> <span class="kt">long</span> <span class="n">dfs_path</span><span class="p">[</span><span class="n">MAX_RECORDS</span><span class="p">];</span>
+</span></span><span class="line"><span class="cl"><span class="k">static</span> <span class="kt">int</span>  <span class="n">dfs_len</span><span class="p">;</span>
+</span></span><span class="line"><span class="cl"><span class="k">static</span> <span class="kt">int</span>  <span class="n">cycle_found</span><span class="p">;</span>
+</span></span><span class="line"><span class="cl">
+</span></span><span class="line"><span class="cl"><span class="k">static</span> <span class="kt">int</span> <span class="nf">dfs</span><span class="p">(</span><span class="kt">node_t</span> <span class="o">*</span><span class="n">n</span><span class="p">)</span> <span class="p">{</span>
+</span></span><span class="line"><span class="cl">    <span class="n">n</span><span class="o">-&gt;</span><span class="n">color</span> <span class="o">=</span> <span class="mi">1</span><span class="p">;</span>
+</span></span><span class="line"><span class="cl">    <span class="n">dfs_path</span><span class="p">[</span><span class="n">dfs_len</span><span class="o">++</span><span class="p">]</span> <span class="o">=</span> <span class="n">n</span><span class="o">-&gt;</span><span class="n">tid</span><span class="p">;</span>
+</span></span><span class="line"><span class="cl">
+</span></span><span class="line"><span class="cl">    <span class="k">for</span> <span class="p">(</span><span class="kt">edge_t</span> <span class="o">*</span><span class="n">e</span> <span class="o">=</span> <span class="n">n</span><span class="o">-&gt;</span><span class="n">edges</span><span class="p">;</span> <span class="n">e</span><span class="p">;</span> <span class="n">e</span> <span class="o">=</span> <span class="n">e</span><span class="o">-&gt;</span><span class="n">next</span><span class="p">)</span> <span class="p">{</span>
+</span></span><span class="line"><span class="cl">        <span class="kt">node_t</span> <span class="o">*</span><span class="n">m</span> <span class="o">=</span> <span class="nf">node_find</span><span class="p">(</span><span class="n">e</span><span class="o">-&gt;</span><span class="n">to</span><span class="p">);</span>
+</span></span><span class="line"><span class="cl">        <span class="k">if</span> <span class="p">(</span><span class="o">!</span><span class="n">m</span><span class="p">)</span> <span class="k">continue</span><span class="p">;</span>
+</span></span><span class="line"><span class="cl">
+</span></span><span class="line"><span class="cl">        <span class="k">if</span> <span class="p">(</span><span class="n">m</span><span class="o">-&gt;</span><span class="n">color</span> <span class="o">==</span> <span class="mi">1</span><span class="p">)</span> <span class="p">{</span>
+</span></span><span class="line"><span class="cl">            <span class="kt">int</span> <span class="n">start</span> <span class="o">=</span> <span class="mi">0</span><span class="p">;</span>
+</span></span><span class="line"><span class="cl">            <span class="k">for</span> <span class="p">(</span><span class="kt">int</span> <span class="n">i</span> <span class="o">=</span> <span class="mi">0</span><span class="p">;</span> <span class="n">i</span> <span class="o">&lt;</span> <span class="n">dfs_len</span><span class="p">;</span> <span class="n">i</span><span class="o">++</span><span class="p">)</span>
+</span></span><span class="line"><span class="cl">                <span class="k">if</span> <span class="p">(</span><span class="n">dfs_path</span><span class="p">[</span><span class="n">i</span><span class="p">]</span> <span class="o">==</span> <span class="n">m</span><span class="o">-&gt;</span><span class="n">tid</span><span class="p">)</span> <span class="p">{</span> <span class="n">start</span> <span class="o">=</span> <span class="n">i</span><span class="p">;</span> <span class="k">break</span><span class="p">;</span> <span class="p">}</span>
+</span></span><span class="line"><span class="cl">
+</span></span><span class="line"><span class="cl">            <span class="nf">printf</span><span class="p">(</span><span class="s">&#34;</span><span class="se">\n</span><span class="s">========== 检测到死锁 ==========</span><span class="se">\n</span><span class="s">&#34;</span><span class="p">);</span>
+</span></span><span class="line"><span class="cl">            <span class="nf">printf</span><span class="p">(</span><span class="s">&#34;环路径: &#34;</span><span class="p">);</span>
+</span></span><span class="line"><span class="cl">            <span class="k">for</span> <span class="p">(</span><span class="kt">int</span> <span class="n">i</span> <span class="o">=</span> <span class="n">start</span><span class="p">;</span> <span class="n">i</span> <span class="o">&lt;</span> <span class="n">dfs_len</span><span class="p">;</span> <span class="n">i</span><span class="o">++</span><span class="p">)</span>
+</span></span><span class="line"><span class="cl">                <span class="nf">printf</span><span class="p">(</span><span class="s">&#34;t%lu -&gt; &#34;</span><span class="p">,</span> <span class="n">dfs_path</span><span class="p">[</span><span class="n">i</span><span class="p">]);</span>
+</span></span><span class="line"><span class="cl">            <span class="nf">printf</span><span class="p">(</span><span class="s">&#34;t%lu</span><span class="se">\n</span><span class="s">&#34;</span><span class="p">,</span> <span class="n">m</span><span class="o">-&gt;</span><span class="n">tid</span><span class="p">);</span>
+</span></span><span class="line"><span class="cl">            <span class="nf">printf</span><span class="p">(</span><span class="s">&#34;共 %d 个线程互相等待</span><span class="se">\n</span><span class="s">&#34;</span><span class="p">,</span> <span class="n">dfs_len</span> <span class="o">-</span> <span class="n">start</span><span class="p">);</span>
+</span></span><span class="line"><span class="cl">            <span class="nf">printf</span><span class="p">(</span><span class="s">&#34;================================</span><span class="se">\n\n</span><span class="s">&#34;</span><span class="p">);</span>
+</span></span><span class="line"><span class="cl">
+</span></span><span class="line"><span class="cl">            <span class="n">cycle_found</span> <span class="o">=</span> <span class="mi">1</span><span class="p">;</span>
+</span></span><span class="line"><span class="cl">            <span class="n">dfs_len</span><span class="o">--</span><span class="p">;</span>
+</span></span><span class="line"><span class="cl">            <span class="n">n</span><span class="o">-&gt;</span><span class="n">color</span> <span class="o">=</span> <span class="mi">2</span><span class="p">;</span>
+</span></span><span class="line"><span class="cl">            <span class="k">return</span> <span class="mi">1</span><span class="p">;</span>
+</span></span><span class="line"><span class="cl">        <span class="p">}</span>
+</span></span><span class="line"><span class="cl">
+</span></span><span class="line"><span class="cl">        <span class="k">if</span> <span class="p">(</span><span class="n">m</span><span class="o">-&gt;</span><span class="n">color</span> <span class="o">==</span> <span class="mi">0</span> <span class="o">&amp;&amp;</span> <span class="nf">dfs</span><span class="p">(</span><span class="n">m</span><span class="p">))</span> <span class="p">{</span>
+</span></span><span class="line"><span class="cl">            <span class="n">dfs_len</span><span class="o">--</span><span class="p">;</span>
+</span></span><span class="line"><span class="cl">            <span class="n">n</span><span class="o">-&gt;</span><span class="n">color</span> <span class="o">=</span> <span class="mi">2</span><span class="p">;</span>
+</span></span><span class="line"><span class="cl">            <span class="k">return</span> <span class="mi">1</span><span class="p">;</span>
+</span></span><span class="line"><span class="cl">        <span class="p">}</span>
+</span></span><span class="line"><span class="cl">    <span class="p">}</span>
+</span></span><span class="line"><span class="cl">
+</span></span><span class="line"><span class="cl">    <span class="n">dfs_len</span><span class="o">--</span><span class="p">;</span>
+</span></span><span class="line"><span class="cl">    <span class="n">n</span><span class="o">-&gt;</span><span class="n">color</span> <span class="o">=</span> <span class="mi">2</span><span class="p">;</span>
+</span></span><span class="line"><span class="cl">    <span class="k">return</span> <span class="mi">0</span><span class="p">;</span>
+</span></span><span class="line"><span class="cl"><span class="p">}</span>
+</span></span><span class="line"><span class="cl">
+</span></span><span class="line"><span class="cl"><span class="k">static</span> <span class="kt">void</span> <span class="nf">detect_once</span><span class="p">(</span><span class="kt">void</span><span class="p">)</span> <span class="p">{</span>
+</span></span><span class="line"><span class="cl">    <span class="k">for</span> <span class="p">(</span><span class="kt">node_t</span> <span class="o">*</span><span class="n">n</span> <span class="o">=</span> <span class="n">graph_head</span><span class="p">;</span> <span class="n">n</span><span class="p">;</span> <span class="n">n</span> <span class="o">=</span> <span class="n">n</span><span class="o">-&gt;</span><span class="n">next</span><span class="p">)</span>
+</span></span><span class="line"><span class="cl">        <span class="n">n</span><span class="o">-&gt;</span><span class="n">color</span> <span class="o">=</span> <span class="mi">0</span><span class="p">;</span>
+</span></span><span class="line"><span class="cl">    <span class="n">dfs_len</span> <span class="o">=</span> <span class="mi">0</span><span class="p">;</span>
+</span></span><span class="line"><span class="cl">    <span class="n">cycle_found</span> <span class="o">=</span> <span class="mi">0</span><span class="p">;</span>
+</span></span><span class="line"><span class="cl">
+</span></span><span class="line"><span class="cl">    <span class="k">for</span> <span class="p">(</span><span class="kt">node_t</span> <span class="o">*</span><span class="n">n</span> <span class="o">=</span> <span class="n">graph_head</span><span class="p">;</span> <span class="n">n</span> <span class="o">&amp;&amp;</span> <span class="o">!</span><span class="n">cycle_found</span><span class="p">;</span> <span class="n">n</span> <span class="o">=</span> <span class="n">n</span><span class="o">-&gt;</span><span class="n">next</span><span class="p">)</span>
+</span></span><span class="line"><span class="cl">        <span class="k">if</span> <span class="p">(</span><span class="n">n</span><span class="o">-&gt;</span><span class="n">color</span> <span class="o">==</span> <span class="mi">0</span><span class="p">)</span> <span class="nf">dfs</span><span class="p">(</span><span class="n">n</span><span class="p">);</span>
+</span></span><span class="line"><span class="cl">
+</span></span><span class="line"><span class="cl">    <span class="k">if</span> <span class="p">(</span><span class="o">!</span><span class="n">cycle_found</span><span class="p">)</span>
+</span></span><span class="line"><span class="cl">        <span class="nf">printf</span><span class="p">(</span><span class="s">&#34;[detector] 本轮扫描完成，未发现环</span><span class="se">\n</span><span class="s">&#34;</span><span class="p">);</span>
+</span></span><span class="line"><span class="cl"><span class="p">}</span>
+</span></span><span class="line"><span class="cl">
+</span></span><span class="line"><span class="cl"><span class="k">static</span> <span class="kt">void</span> <span class="o">*</span><span class="nf">detector_thread</span><span class="p">(</span><span class="kt">void</span> <span class="o">*</span><span class="n">arg</span><span class="p">)</span> <span class="p">{</span>
+</span></span><span class="line"><span class="cl">    <span class="p">(</span><span class="kt">void</span><span class="p">)</span><span class="n">arg</span><span class="p">;</span>
+</span></span><span class="line"><span class="cl">    <span class="k">while</span> <span class="p">(</span><span class="mi">1</span><span class="p">)</span> <span class="p">{</span>
+</span></span><span class="line"><span class="cl">        <span class="nf">sleep</span><span class="p">(</span><span class="n">DETECT_INTERVAL</span><span class="p">);</span>
+</span></span><span class="line"><span class="cl">        <span class="nf">guard_lock</span><span class="p">();</span>
+</span></span><span class="line"><span class="cl">        <span class="nf">detect_once</span><span class="p">();</span>
+</span></span><span class="line"><span class="cl">        <span class="nf">guard_unlock</span><span class="p">();</span>
+</span></span><span class="line"><span class="cl">    <span class="p">}</span>
+</span></span><span class="line"><span class="cl">    <span class="k">return</span> <span class="nb">NULL</span><span class="p">;</span>
+</span></span><span class="line"><span class="cl"><span class="p">}</span>
+</span></span><span class="line"><span class="cl">
+</span></span><span class="line"><span class="cl"><span class="cm">/* ---------------- 6. Hook 实现 ---------------- */</span>
+</span></span><span class="line"><span class="cl"><span class="kt">int</span> <span class="nf">pthread_mutex_lock</span><span class="p">(</span><span class="kt">pthread_mutex_t</span> <span class="o">*</span><span class="n">mtx</span><span class="p">)</span> <span class="p">{</span>
+</span></span><span class="line"><span class="cl">    <span class="kt">unsigned</span> <span class="kt">long</span> <span class="n">self</span> <span class="o">=</span> <span class="nf">tid_of</span><span class="p">(</span><span class="nf">pthread_self</span><span class="p">());</span>
+</span></span><span class="line"><span class="cl">    <span class="kt">pthread_t</span> <span class="n">holder</span><span class="p">;</span>
+</span></span><span class="line"><span class="cl">
+</span></span><span class="line"><span class="cl">    <span class="nf">guard_lock</span><span class="p">();</span>
+</span></span><span class="line"><span class="cl">    <span class="k">if</span> <span class="p">(</span><span class="nf">relation_find</span><span class="p">(</span><span class="n">mtx</span><span class="p">,</span> <span class="o">&amp;</span><span class="n">holder</span><span class="p">))</span>
+</span></span><span class="line"><span class="cl">        <span class="nf">edge_add</span><span class="p">(</span><span class="n">self</span><span class="p">,</span> <span class="nf">tid_of</span><span class="p">(</span><span class="n">holder</span><span class="p">));</span>
+</span></span><span class="line"><span class="cl">    <span class="nf">guard_unlock</span><span class="p">();</span>
+</span></span><span class="line"><span class="cl">
+</span></span><span class="line"><span class="cl">    <span class="kt">int</span> <span class="n">ret</span> <span class="o">=</span> <span class="nf">real_lock</span><span class="p">(</span><span class="n">mtx</span><span class="p">);</span>
+</span></span><span class="line"><span class="cl">
+</span></span><span class="line"><span class="cl">    <span class="k">if</span> <span class="p">(</span><span class="n">ret</span> <span class="o">==</span> <span class="mi">0</span><span class="p">)</span> <span class="p">{</span>
+</span></span><span class="line"><span class="cl">        <span class="nf">guard_lock</span><span class="p">();</span>
+</span></span><span class="line"><span class="cl">        <span class="nf">relation_add</span><span class="p">(</span><span class="n">mtx</span><span class="p">,</span> <span class="nf">pthread_self</span><span class="p">());</span>
+</span></span><span class="line"><span class="cl">        <span class="nf">edge_clear</span><span class="p">(</span><span class="n">self</span><span class="p">);</span>
+</span></span><span class="line"><span class="cl">        <span class="nf">guard_unlock</span><span class="p">();</span>
+</span></span><span class="line"><span class="cl">    <span class="p">}</span>
+</span></span><span class="line"><span class="cl">    <span class="k">return</span> <span class="n">ret</span><span class="p">;</span>
+</span></span><span class="line"><span class="cl"><span class="p">}</span>
+</span></span><span class="line"><span class="cl">
+</span></span><span class="line"><span class="cl"><span class="kt">int</span> <span class="nf">pthread_mutex_unlock</span><span class="p">(</span><span class="kt">pthread_mutex_t</span> <span class="o">*</span><span class="n">mtx</span><span class="p">)</span> <span class="p">{</span>
+</span></span><span class="line"><span class="cl">    <span class="nf">guard_lock</span><span class="p">();</span>
+</span></span><span class="line"><span class="cl">    <span class="nf">relation_del</span><span class="p">(</span><span class="n">mtx</span><span class="p">);</span>
+</span></span><span class="line"><span class="cl">    <span class="nf">guard_unlock</span><span class="p">();</span>
+</span></span><span class="line"><span class="cl">    <span class="k">return</span> <span class="nf">real_unlock</span><span class="p">(</span><span class="n">mtx</span><span class="p">);</span>
+</span></span><span class="line"><span class="cl"><span class="p">}</span>
+</span></span><span class="line"><span class="cl">
+</span></span><span class="line"><span class="cl"><span class="kt">int</span> <span class="nf">pthread_create</span><span class="p">(</span><span class="kt">pthread_t</span> <span class="o">*</span><span class="n">th</span><span class="p">,</span> <span class="k">const</span> <span class="kt">pthread_attr_t</span> <span class="o">*</span><span class="n">attr</span><span class="p">,</span>
+</span></span><span class="line"><span class="cl">                   <span class="kt">void</span> <span class="o">*</span><span class="p">(</span><span class="o">*</span><span class="n">start</span><span class="p">)(</span><span class="kt">void</span> <span class="o">*</span><span class="p">),</span> <span class="kt">void</span> <span class="o">*</span><span class="n">arg</span><span class="p">)</span> <span class="p">{</span>
+</span></span><span class="line"><span class="cl">    <span class="kt">int</span> <span class="n">ret</span> <span class="o">=</span> <span class="nf">real_create</span><span class="p">(</span><span class="n">th</span><span class="p">,</span> <span class="n">attr</span><span class="p">,</span> <span class="n">start</span><span class="p">,</span> <span class="n">arg</span><span class="p">);</span>
+</span></span><span class="line"><span class="cl">    <span class="k">if</span> <span class="p">(</span><span class="n">ret</span> <span class="o">==</span> <span class="mi">0</span><span class="p">)</span> <span class="p">{</span>
+</span></span><span class="line"><span class="cl">        <span class="nf">guard_lock</span><span class="p">();</span>
+</span></span><span class="line"><span class="cl">        <span class="nf">node_add</span><span class="p">(</span><span class="nf">tid_of</span><span class="p">(</span><span class="o">*</span><span class="n">th</span><span class="p">));</span>
+</span></span><span class="line"><span class="cl">        <span class="nf">guard_unlock</span><span class="p">();</span>
+</span></span><span class="line"><span class="cl">    <span class="p">}</span>
+</span></span><span class="line"><span class="cl">    <span class="k">return</span> <span class="n">ret</span><span class="p">;</span>
+</span></span><span class="line"><span class="cl"><span class="p">}</span>
+</span></span><span class="line"><span class="cl">
+</span></span><span class="line"><span class="cl"><span class="cm">/* ---------------- 7. 初始化 ---------------- */</span>
+</span></span><span class="line"><span class="cl"><span class="k">static</span> <span class="kt">void</span> <span class="nf">init_hook</span><span class="p">(</span><span class="kt">void</span><span class="p">)</span> <span class="p">{</span>
+</span></span><span class="line"><span class="cl">    <span class="n">real_lock</span>   <span class="o">=</span> <span class="p">(</span><span class="kt">pthread_mutex_lock_t</span><span class="p">)</span><span class="nf">dlsym</span><span class="p">(</span><span class="n">RTLD_NEXT</span><span class="p">,</span> <span class="s">&#34;pthread_mutex_lock&#34;</span><span class="p">);</span>
+</span></span><span class="line"><span class="cl">    <span class="n">real_unlock</span> <span class="o">=</span> <span class="p">(</span><span class="kt">pthread_mutex_unlock_t</span><span class="p">)</span><span class="nf">dlsym</span><span class="p">(</span><span class="n">RTLD_NEXT</span><span class="p">,</span> <span class="s">&#34;pthread_mutex_unlock&#34;</span><span class="p">);</span>
+</span></span><span class="line"><span class="cl">    <span class="n">real_create</span> <span class="o">=</span> <span class="p">(</span><span class="kt">pthread_create_t</span><span class="p">)</span><span class="nf">dlsym</span><span class="p">(</span><span class="n">RTLD_NEXT</span><span class="p">,</span> <span class="s">&#34;pthread_create&#34;</span><span class="p">);</span>
+</span></span><span class="line"><span class="cl">
+</span></span><span class="line"><span class="cl">    <span class="k">if</span> <span class="p">(</span><span class="o">!</span><span class="n">real_lock</span> <span class="o">||</span> <span class="o">!</span><span class="n">real_unlock</span> <span class="o">||</span> <span class="o">!</span><span class="n">real_create</span><span class="p">)</span> <span class="p">{</span>
+</span></span><span class="line"><span class="cl">        <span class="nf">fprintf</span><span class="p">(</span><span class="n">stderr</span><span class="p">,</span> <span class="s">&#34;dlsym failed: %s</span><span class="se">\n</span><span class="s">&#34;</span><span class="p">,</span> <span class="nf">dlerror</span><span class="p">());</span>
+</span></span><span class="line"><span class="cl">        <span class="nf">exit</span><span class="p">(</span><span class="mi">1</span><span class="p">);</span>
+</span></span><span class="line"><span class="cl">    <span class="p">}</span>
+</span></span><span class="line"><span class="cl">
+</span></span><span class="line"><span class="cl">    <span class="nf">node_add</span><span class="p">(</span><span class="nf">tid_of</span><span class="p">(</span><span class="nf">pthread_self</span><span class="p">()));</span>   <span class="cm">/* main 线程也要入图 */</span>
+</span></span><span class="line"><span class="cl"><span class="p">}</span>
+</span></span><span class="line"><span class="cl">
+</span></span><span class="line"><span class="cl"><span class="cm">/* ---------------- 8. 测试用例 ---------------- */</span>
+</span></span><span class="line"><span class="cl"><span class="k">static</span> <span class="kt">pthread_mutex_t</span> <span class="n">mtx</span><span class="p">[</span><span class="mi">4</span><span class="p">]</span> <span class="o">=</span> <span class="p">{</span>
+</span></span><span class="line"><span class="cl">    <span class="n">PTHREAD_MUTEX_INITIALIZER</span><span class="p">,</span> <span class="n">PTHREAD_MUTEX_INITIALIZER</span><span class="p">,</span>
+</span></span><span class="line"><span class="cl">    <span class="n">PTHREAD_MUTEX_INITIALIZER</span><span class="p">,</span> <span class="n">PTHREAD_MUTEX_INITIALIZER</span><span class="p">,</span>
+</span></span><span class="line"><span class="cl"><span class="p">};</span>
+</span></span><span class="line"><span class="cl">
+</span></span><span class="line"><span class="cl"><span class="k">static</span> <span class="kt">void</span> <span class="o">*</span><span class="nf">worker</span><span class="p">(</span><span class="kt">void</span> <span class="o">*</span><span class="n">arg</span><span class="p">)</span> <span class="p">{</span>
+</span></span><span class="line"><span class="cl">    <span class="kt">long</span> <span class="n">i</span> <span class="o">=</span> <span class="p">(</span><span class="kt">long</span><span class="p">)(</span><span class="kt">intptr_t</span><span class="p">)</span><span class="n">arg</span><span class="p">;</span>
+</span></span><span class="line"><span class="cl">    <span class="nf">pthread_mutex_lock</span><span class="p">(</span><span class="o">&amp;</span><span class="n">mtx</span><span class="p">[</span><span class="n">i</span><span class="p">]);</span>
+</span></span><span class="line"><span class="cl">    <span class="nf">printf</span><span class="p">(</span><span class="s">&#34;t%ld 拿到 mtx%ld</span><span class="se">\n</span><span class="s">&#34;</span><span class="p">,</span> <span class="n">i</span><span class="p">,</span> <span class="n">i</span><span class="p">);</span>
+</span></span><span class="line"><span class="cl">    <span class="nf">sleep</span><span class="p">(</span><span class="mi">1</span><span class="p">);</span>
+</span></span><span class="line"><span class="cl">    <span class="nf">pthread_mutex_lock</span><span class="p">(</span><span class="o">&amp;</span><span class="n">mtx</span><span class="p">[(</span><span class="n">i</span> <span class="o">+</span> <span class="mi">1</span><span class="p">)</span> <span class="o">%</span> <span class="mi">4</span><span class="p">]);</span>
+</span></span><span class="line"><span class="cl">    <span class="nf">printf</span><span class="p">(</span><span class="s">&#34;t%ld 拿到 mtx%ld</span><span class="se">\n</span><span class="s">&#34;</span><span class="p">,</span> <span class="n">i</span><span class="p">,</span> <span class="p">(</span><span class="n">i</span> <span class="o">+</span> <span class="mi">1</span><span class="p">)</span> <span class="o">%</span> <span class="mi">4</span><span class="p">);</span>
+</span></span><span class="line"><span class="cl">    <span class="nf">pthread_mutex_unlock</span><span class="p">(</span><span class="o">&amp;</span><span class="n">mtx</span><span class="p">[(</span><span class="n">i</span> <span class="o">+</span> <span class="mi">1</span><span class="p">)</span> <span class="o">%</span> <span class="mi">4</span><span class="p">]);</span>
+</span></span><span class="line"><span class="cl">    <span class="nf">pthread_mutex_unlock</span><span class="p">(</span><span class="o">&amp;</span><span class="n">mtx</span><span class="p">[</span><span class="n">i</span><span class="p">]);</span>
+</span></span><span class="line"><span class="cl">    <span class="k">return</span> <span class="nb">NULL</span><span class="p">;</span>
+</span></span><span class="line"><span class="cl"><span class="p">}</span>
+</span></span><span class="line"><span class="cl">
+</span></span><span class="line"><span class="cl"><span class="kt">int</span> <span class="nf">main</span><span class="p">(</span><span class="kt">void</span><span class="p">)</span> <span class="p">{</span>
+</span></span><span class="line"><span class="cl">    <span class="nf">init_hook</span><span class="p">();</span>
+</span></span><span class="line"><span class="cl">
+</span></span><span class="line"><span class="cl">    <span class="kt">pthread_t</span> <span class="n">det</span><span class="p">;</span>
+</span></span><span class="line"><span class="cl">    <span class="nf">pthread_create</span><span class="p">(</span><span class="o">&amp;</span><span class="n">det</span><span class="p">,</span> <span class="nb">NULL</span><span class="p">,</span> <span class="n">detector_thread</span><span class="p">,</span> <span class="nb">NULL</span><span class="p">);</span>
+</span></span><span class="line"><span class="cl">
+</span></span><span class="line"><span class="cl">    <span class="kt">pthread_t</span> <span class="n">t</span><span class="p">[</span><span class="mi">4</span><span class="p">];</span>
+</span></span><span class="line"><span class="cl">    <span class="k">for</span> <span class="p">(</span><span class="kt">long</span> <span class="n">i</span> <span class="o">=</span> <span class="mi">0</span><span class="p">;</span> <span class="n">i</span> <span class="o">&lt;</span> <span class="mi">4</span><span class="p">;</span> <span class="n">i</span><span class="o">++</span><span class="p">)</span>
+</span></span><span class="line"><span class="cl">        <span class="nf">pthread_create</span><span class="p">(</span><span class="o">&amp;</span><span class="n">t</span><span class="p">[</span><span class="n">i</span><span class="p">],</span> <span class="nb">NULL</span><span class="p">,</span> <span class="n">worker</span><span class="p">,</span> <span class="p">(</span><span class="kt">void</span> <span class="o">*</span><span class="p">)(</span><span class="kt">intptr_t</span><span class="p">)</span><span class="n">i</span><span class="p">);</span>
+</span></span><span class="line"><span class="cl">
+</span></span><span class="line"><span class="cl">    <span class="k">for</span> <span class="p">(</span><span class="kt">int</span> <span class="n">i</span> <span class="o">=</span> <span class="mi">0</span><span class="p">;</span> <span class="n">i</span> <span class="o">&lt;</span> <span class="mi">4</span><span class="p">;</span> <span class="n">i</span><span class="o">++</span><span class="p">)</span>
+</span></span><span class="line"><span class="cl">        <span class="nf">pthread_join</span><span class="p">(</span><span class="n">t</span><span class="p">[</span><span class="n">i</span><span class="p">],</span> <span class="nb">NULL</span><span class="p">);</span>
+</span></span><span class="line"><span class="cl">
+</span></span><span class="line"><span class="cl">    <span class="k">return</span> <span class="mi">0</span><span class="p">;</span>
+</span></span><span class="line"><span class="cl"><span class="p">}</span>
+</span></span></code></pre></div><p>编译运行：</p>
+<div class="highlight"><pre tabindex="0" class="chroma"><code class="language-bash" data-lang="bash"><span class="line"><span class="cl">gcc -g -O0 deadlock.c -o deadlock -lpthread -ldl
+</span></span><span class="line"><span class="cl">./deadlock
+</span></span></code></pre></div><hr>
+<h2 id="八跑起来是什么样">八、跑起来是什么样</h2>
+<p>四个线程各自拿到自己的锁之后，全都卡在第二次 <code>lock</code> 上：</p>
+<pre tabindex="0"><code>t0 拿到 mtx0
+t1 拿到 mtx1
+t2 拿到 mtx2
+t3 拿到 mtx3
+                              ← 到这里全部停住，后面四行永远不打印
+</code></pre><p>5 秒后，检测线程输出：</p>
+<pre tabindex="0"><code>========== 检测到死锁 ==========
+环路径: t140234 -&gt; t140235 -&gt; t140236 -&gt; t140237 -&gt; t140234
+共 4 个线程互相等待
+================================
+</code></pre><h3 id="反过来验证一次阻塞--死锁">反过来验证一次：阻塞 ≠ 死锁</h3>
+<p>只验证&quot;能报死锁&quot;是不够的，还得确认它<strong>不会乱报</strong>。把 <code>worker</code> 改成只加一把锁就挂住：</p>
+<div class="highlight"><pre tabindex="0" class="chroma"><code class="language-c" data-lang="c"><span class="line"><span class="cl"><span class="k">static</span> <span class="kt">void</span> <span class="o">*</span><span class="nf">worker</span><span class="p">(</span><span class="kt">void</span> <span class="o">*</span><span class="n">arg</span><span class="p">)</span> <span class="p">{</span>
+</span></span><span class="line"><span class="cl">    <span class="kt">long</span> <span class="n">i</span> <span class="o">=</span> <span class="p">(</span><span class="kt">long</span><span class="p">)(</span><span class="kt">intptr_t</span><span class="p">)</span><span class="n">arg</span><span class="p">;</span>
+</span></span><span class="line"><span class="cl">    <span class="nf">pthread_mutex_lock</span><span class="p">(</span><span class="o">&amp;</span><span class="n">mtx</span><span class="p">[</span><span class="n">i</span><span class="p">]);</span>
+</span></span><span class="line"><span class="cl">    <span class="nf">printf</span><span class="p">(</span><span class="s">&#34;t%ld 拿到 mtx%ld，然后睡死</span><span class="se">\n</span><span class="s">&#34;</span><span class="p">,</span> <span class="n">i</span><span class="p">,</span> <span class="n">i</span><span class="p">);</span>
+</span></span><span class="line"><span class="cl">    <span class="nf">sleep</span><span class="p">(</span><span class="mi">1000</span><span class="p">);</span>                 <span class="c1">// 永远不释放
+</span></span></span><span class="line"><span class="cl">    <span class="k">return</span> <span class="nb">NULL</span><span class="p">;</span>
+</span></span><span class="line"><span class="cl"><span class="p">}</span>
+</span></span></code></pre></div><p>这时四个线程<strong>全部阻塞</strong>，进程一样卡死不退出，但它不是死锁——因为没有任何人在等别人，图里一条边都没有。检测线程会老老实实地说：</p>
+<pre tabindex="0"><code>[detector] 本轮扫描完成，未发现环
+</code></pre><p>这正是<strong>用图判定的价值</strong>：光看&quot;线程都卡住了&quot;分不清是死锁还是单纯的长阻塞，而&quot;图里有没有环&quot;是个确定的事实。</p>
+<p><strong>整个组件做的事情，就是把&quot;进程不动了，不知道为什么&quot;变成&quot;这四个线程在互相等，环长这样&quot;。</strong></p>
+<hr>
+<h2 id="九这套东西在工业界叫什么">九、这套东西在工业界叫什么</h2>
+<p>有意思的是，这个玩具组件的核心思路，和 Linux 内核里的 <strong>lockdep</strong> 几乎一模一样：</p>
+<table>
+  <thead>
+      <tr>
+          <th></th>
+          <th>本文组件</th>
+          <th>Linux lockdep</th>
+          <th>Valgrind helgrind</th>
+          <th>ThreadSanitizer</th>
+      </tr>
+  </thead>
+  <tbody>
+      <tr>
+          <td>手段</td>
+          <td><code>dlsym</code> hook 用户态锁</td>
+          <td>编译器插桩 + 内核锁原语</td>
+          <td>动态二进制翻译</td>
+          <td>编译期插桩</td>
+      </tr>
+      <tr>
+          <td>建图</td>
+          <td><code>mutex→tid</code> + 等待图</td>
+          <td><code>lock → lock</code> 依赖图</td>
+          <td>happens-before 向量钟</td>
+          <td>happens-before</td>
+      </tr>
+      <tr>
+          <td>判死锁</td>
+          <td>DFS 找环</td>
+          <td>加锁时检查依赖环</td>
+          <td>锁序冲突</td>
+          <td>数据竞争</td>
+      </tr>
+      <tr>
+          <td>开销</td>
+          <td>每次加锁两次全局锁</td>
+          <td>需开 <code>CONFIG_PROVE_LOCKING</code></td>
+          <td>10~30 倍</td>
+          <td>5~15 倍</td>
+      </tr>
+  </tbody>
+</table>
+<p>关键区别在于：<strong>lockdep 是在&quot;加锁前&quot;就检查会不会形成环，属于事前预防；我们这个组件是死锁已经发生了才去抓，属于事后取证。</strong> 前者能阻止死锁，后者只能告诉你死锁在哪——但对线上排障来说，后者往往更救命，因为死锁的现场已经在了，你需要的是<strong>证据</strong>。</p>
+<p>而真正的工程解法，还是老三样：</p>
+<ol>
+<li><strong>固定加锁顺序</strong>（最有效，把所有锁编号，永远小号在前）；</li>
+<li><strong><code>trylock</code> + 超时</strong>（拿不到就退，避免无限等待）；</li>
+<li><strong>缩小锁粒度 / 用无锁结构</strong>（釜底抽薪）。</li>
+</ol>
+<hr>
+<h2 id="十踩坑清单">十、踩坑清单</h2>
+<p>写这个组件（以及调试它）时踩过的坑，按痛苦程度排序：</p>
+<ol>
+<li><strong><code>sleep</code> 放错位置</strong>。放在两把锁之后，永远死不了；必须放在两把锁<strong>之间</strong>。这是复现死锁最常见的第一道坎。</li>
+<li><strong>忘了 <code>_GNU_SOURCE</code></strong>，<code>RTLD_NEXT</code> 直接未定义。</li>
+<li><strong>忘了 <code>dlfcn.h</code></strong>，<code>dlsym</code> 隐式声明返回 <code>int</code>，指针被截断成 32 位，运行时崩在莫名其妙的地方。</li>
+<li><strong>内部锁用了被 hook 的 <code>pthread_mutex_lock</code></strong>，递归爆栈。</li>
+<li><strong><code>after_unlock</code> 里先放锁后删表</strong>，误删后来者的记录，导致漏检。</li>
+<li><strong>检测线程忘了重置 <code>color</code></strong>，第一轮之后永远&quot;未发现环&quot;。</li>
+<li><strong>只从一个节点起 DFS</strong>，图不连通时漏掉一半的死锁。</li>
+<li><strong><code>calloc</code> 在图里分配节点时没考虑失败</strong>，<code>node_add</code> 返回 <code>NULL</code> 后解引用。</li>
+<li><strong>tid 复用</strong>：线程退出后节点残留在图里，新线程复用同一个 <code>pthread_t</code> 会继承旧边，可能报假环。严谨做法是 hook <code>pthread_exit</code>/<code>pthread_join</code> 把节点摘掉。</li>
+<li><strong>递归锁的坑</strong>：<code>PTHREAD_MUTEX_RECURSIVE</code> 允许同一线程重复加锁，于是第一次 <code>after_unlock</code> 就把关系表清空了，而锁其实还握在自己手里——后面别的线程来抢时查表查不到人，等待边根本建不起来。<code>edge_add</code> 里那句 <code>if (from == to) return;</code> 只能挡住&quot;自己等自己&quot;的假环，挡不住这种静默漏检。</li>
+</ol>
+<hr>
+<h2 id="小结">小结</h2>
+<p>这个组件只有三百来行，但把几件事串成了一条完整的链：</p>
+<pre tabindex="0"><code>拦截锁操作  →  维护 mutex→tid 关系表  →  建等待图  →  DFS 找环  →  打印环路径
+ (dlsym)        (三个原语)              (邻接表)     (三色标记)    (取证)
+</code></pre><p>真正值得带走的不是代码，而是那三个判断：</p>
+<ul>
+<li><strong>死锁 = 有向图有环</strong>。想清楚这一点，问题就从&quot;系统卡住了&quot;变成了一个可以写代码解决的图论题。</li>
+<li><strong>&ldquo;占有&quot;和&quot;等待&quot;要分开存</strong>。关系表记静态占有，图记动态等待，两者配合才能既知道锁在谁手上、又知道谁在等谁。</li>
+<li><strong>检测要挑不伤热路径的时机</strong>。死锁一旦形成就永久存在，晚几秒发现毫无损失，所以把 DFS 丢给独立线程周期跑，而不是塞进 <code>lock</code> 里。</li>
+</ul>
+<p>面试大概不会问你 <code>edge_clear</code> 的细节，但当你真的对着一个&quot;CPU 0%、进程不动&quot;的线上进程时，这套东西能让你少熬一个通宵。</p>
+</article>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </main>
+</div>
+<script type="application/javascript" src='https://foolwei-code.github.io/js/toc.js'></script>
+<link rel="stylesheet" href='https://foolwei-code.github.io/css/toc.css' />
+
+  
+<div id="gitalk-container" class="gitalk-container"></div>
+<link rel="stylesheet" href='https://foolwei-code.github.io/css/gitalk.css'>
+<script src='https://foolwei-code.github.io/js/gitalk.min.js'></script>
+<script>
+  const gitalk = new Gitalk({
+    clientID: 'Ov23lizw2fjqfY43cIRI',
+    clientSecret: 'b3f538832e3306c84cd3dd5aa1275c4bb8488120',
+    repo: 'foolwei-code.github.io',
+    owner: 'foolwei-code',
+    admin: ['foolwei-code'],
+    id: eval("location.pathname"), 
+    distractionFreeMode: false 
+  });
+  (function() {
+    gitalk.render('gitalk-container');
+  })();
+</script>
+
+</div>
+
+  <div class="footer container-xl width-full p-responsive">
+  <div
+    class="position-relative d-flex flex-row-reverse flex-lg-row flex-wrap flex-lg-nowrap flex-justify-center flex-lg-justify-between flex-sm-items-center pt-6 pb-2 mt-6 f6 text-gray border-top border-gray-light ">
+    <a aria-label="Homepage" title="GitHub" class="footer-octicon d-none d-lg-block mr-lg-4" href="https://foolwei-code.github.io/">
+      <svg height="24" class="octicon octicon-mark-github" viewBox="0 0 16 16" version="1.1" width="24">
+        <path fill-rule="evenodd"
+          d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.013 8.013 0 0016 8c0-4.42-3.58-8-8-8z">
+        </path>
+      </svg>
+    </a>
+    <ul class="list-style-none d-flex flex-wrap col-12 flex-justify-center flex-lg-justify-between mb-2 mb-lg-0">
+      
+      <li class="mr-3 mr-lg-0">Theme by <a href='https://github.com/MeiK2333/github-style'>github-style</a></li>
+      
+      <li class="mr-3 mr-lg-0">GitHub and the Invertocat logo are trademarks of <a href="https://github.com/">GitHub, Inc.</a></li>
+    </ul>
+  </div>
+  <div class="d-flex flex-justify-center pb-6">
+    <span class="f6 text-gray-light"></span>
+  </div>
+
+
+</div>
+
+</body>
+
+<script type="application/javascript" src="https://foolwei-code.github.io/js/github-style.js"></script>
+
+
+
+
+
+<script src="https://cdn.jsdelivr.net/npm/fuse.js/dist/fuse.min.js"></script>
+<script type="application/javascript" src='https://foolwei-code.github.io/js/search.js'></script>
+
+
+
+</html>

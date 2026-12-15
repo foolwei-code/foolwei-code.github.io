@@ -10,7 +10,7 @@
     <link rel="stylesheet" href='https://foolwei-code.github.io/css/light.css' />
     <link rel="stylesheet" href='https://foolwei-code.github.io/css/dark.css' />
     <link rel="stylesheet" href='https://foolwei-code.github.io/css/syntax.css' />
-    <title>理解dectltype - Konger&#39;s blog</title>
+    <title>理解decltype - Konger&#39;s blog</title>
     
     <link rel="icon" type="image/x-icon" href='https://foolwei-code.github.io/images/favicon.ico'>
     
@@ -36,7 +36,7 @@
 <meta name="twitter:card" content="summary" />
 <meta
   name="twitter:title"
-  content="理解dectltype - Konger&#39;s blog"
+  content="理解decltype - Konger&#39;s blog"
 />
 <meta
   name="twitter:description"
@@ -56,14 +56,14 @@
 />
 <meta
   property="og:title"
-  content="理解dectltype - Konger&#39;s blog"
+  content="理解decltype - Konger&#39;s blog"
 />
 <meta
   property="og:description"
   content="Effective Modern C&#43;&#43; Item3"
 />
 <meta property="og:url" content="https://foolwei-code.github.io/post/effective-modern-c&#43;&#43;/03-%E7%90%86%E8%A7%A3dectltype/" />
-<meta property="og:site_name" content="理解dectltype" />
+<meta property="og:site_name" content="理解decltype" />
 <meta
   property="og:image"
   content="https://foolwei-code.github.io/"
@@ -163,7 +163,7 @@
                   </span>
                   <span class="path-divider">/</span>
                   <strong class="css-truncate css-truncate-target mr-1" style="max-width: 410px">
-                    <a href="https://foolwei-code.github.io/post/effective-modern-c&#43;&#43;/03-%E7%90%86%E8%A7%A3dectltype/">理解dectltype</a>
+                    <a href="https://foolwei-code.github.io/post/effective-modern-c&#43;&#43;/03-%E7%90%86%E8%A7%A3dectltype/">理解decltype</a>
                   </strong>
                 </h1>
                 <div class="note m-0">
@@ -173,9 +173,9 @@
 
                   
                   <span class="file-info-divider"></span>
-                  Modified <relative-time datetime="Thu, 03 Dec 2026 23:52:09 &#43;0800"
+                  Modified <relative-time datetime="Mon, 14 Dec 2026 00:19:22 &#43;0800"
                     class="no-wrap">
-                    Thu, 03 Dec 2026 23:52:09 &#43;0800</relative-time>
+                    Mon, 14 Dec 2026 00:19:22 &#43;0800</relative-time>
                   
                 </div>
               </div>
@@ -205,7 +205,7 @@
                         </div>
                       </div>
                     </details-menu>
-                      1686 Words
+                      1844 Words
                     
 
                   </div>
@@ -246,11 +246,18 @@
 </span></span></span></code></pre></div><blockquote>
 <p>到这里为止，没有任何奇怪之处。</p>
 </blockquote>
+<h3 id="一个容易被忽略的性质decltype-不求值">一个容易被忽略的性质：<code>decltype</code> 不求值</h3>
+<p><code>decltype</code> 的操作数是<strong>未求值操作数</strong>（unevaluated operand），编译器只分析类型，不会真的执行表达式：</p>
+<div class="highlight"><pre tabindex="0" class="chroma"><code class="language-cpp" data-lang="cpp"><span class="line"><span class="cl"><span class="kt">int</span> <span class="nf">f</span><span class="p">();</span>          <span class="c1">// 只声明，不定义
+</span></span></span><span class="line"><span class="cl">
+</span></span><span class="line"><span class="cl"><span class="k">decltype</span><span class="p">(</span><span class="n">f</span><span class="p">())</span> <span class="n">x</span><span class="p">;</span>  <span class="c1">// 合法：x 是 int，f 从未被调用
+</span></span></span><span class="line"><span class="cl"><span class="k">decltype</span><span class="p">(</span><span class="n">f</span><span class="p">())</span> <span class="n">y</span><span class="p">;</span>  <span class="c1">// 也不会产生未定义符号错误
+</span></span></span></code></pre></div><p>这条性质让 <code>decltype</code> 可以安全地出现在类型别名、模板元编程等「只需要类型」的位置。</p>
 <hr>
 <h2 id="核心用途返回类型依赖于形参的函数模板">核心用途：返回类型依赖于形参的函数模板</h2>
 <p>C++11 中 <code>decltype</code> 最主要的用途，是声明<strong>返回类型依赖于形参类型</strong>的函数模板。</p>
 <h3 id="问题背景">问题背景</h3>
-<p>写一个函数：接收容器和索引，认证用户后返回 <code>c[i]</code>。返回类型应与 <code>operator[]</code> 的返回类型一致。</p>
+<p>写一个函数：接收容器和索引，先调用 <code>authenticateUser()</code> 完成校验，再返回 <code>c[i]</code>。返回类型应与 <code>operator[]</code> 的返回类型一致。</p>
 <ul>
 <li>
 <p>对大多数容器（如 <code>std::deque</code>），<code>operator[]</code> 返回 <code>T&amp;</code></p>
