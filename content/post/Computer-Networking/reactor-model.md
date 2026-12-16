@@ -25,7 +25,7 @@ while (1) {
 
 只有一两个连接时这样写没问题。可真实的服务器里，每个连接都有自己的读缓冲区、写缓冲区、已经写出去多少字节、当前关心 `EPOLLIN` 还是 `EPOLLOUT`、出错时怎么释放……这些状态如果全部摊在 `main` 里，用几个全局数组按下标去对，代码很快就会变成一锅粥。
 
-**Reactor（反应堆）就是把「通知来了之后干什么」从 `main` 里拆出来，变成「一个事件循环 + 一组回调」。** 这一篇先讲清它的四个零件和一个核心数据结构，然后实现最简单的单线程单 Reactor；后面两篇再把它扩展成多线程。
+**Reactor（反应堆）就是把「通知来了之后干什么」从 `main` 里拆出来，变成「一个事件循环 + 一组回调」。** 这一篇先讲清它的四个零件和一个核心数据结构，然后实现最简单的单线程单 Reactor；后面三篇再把它一步步扩展：单 Reactor 多线程、主从 Reactor，以及 muduo 风格的重构与对比。
 
 ## Reactor 是什么
 
@@ -93,33 +93,13 @@ typedef void (*handler_t)(int fd, connection_t *conn);
 
 全程只有一个线程、一个 epoll fd，没有任何锁。
 
-## 完整代码
+## 核心代码
 
-这是修正后的 `Reactor1.c`。相对最初版本改了这些地方（第三篇有统一清单，这里先挑和本篇直接相关的说）：连接对象改用 `calloc` 清零；监听 fd 和客户端 fd 都设为非阻塞、`accept` 循环到 `EAGAIN`；`write_callback` 用 `write_offset` 处理部分写；`read`/`write`/`epoll_wait` 遇到 `EINTR` 不再误关连接或退出；事件分发用 `else if`，避免 `read_cb` 释放连接后继续访问。
+完整实现放在仓库的 [`Reactor/single_thread-single_reactor.c`](https://github.com/foolwei-code/netWorking-Tutorial/blob/main/netWorking-Programming/Reactor/single_thread-single_reactor.c)，这里只留几个关键片段。
+
+**① 连接对象 `connection_t`**：fd、读写缓冲区、部分写进度和三个回调全部挂在它身上，`epoll_event.data.ptr` 指向它：
 
 ```c
-/*
- * 单线程单 Reactor 模型
- * 一个线程、一个 epoll 负责全部事件：accept、read、write 都在这里完成
- */
-#include <arpa/inet.h>
-#include <errno.h>
-#include <fcntl.h>
-#include <stdio.h>
-#include <stdlib.h>
-#include <string.h>
-#include <strings.h>
-#include <sys/epoll.h>
-#include <sys/socket.h>
-#include <unistd.h>
-
-#define SERVER_PORT 8080
-#define BUFFER_SIZE 1024
-#define MAX_EVENTS 10
-
-typedef struct connection connection_t;
-typedef void (*handler_t)(int, connection_t *);
-
 struct connection {
   int fd;
   int is_listening;  // 是否是监听套接字
@@ -132,216 +112,89 @@ struct connection {
   handler_t write_cb;
   handler_t accept_cb;
 };
+```
 
-static int g_epoll_fd = -1;
+**② `accept_callback`**：监听 fd 是非阻塞的，所以可以循环 `accept` 到 `EAGAIN`；每个新连接设非阻塞，再挂上 `EPOLLIN`：
 
-static void read_callback(int fd, connection_t *conn);
-static void write_callback(int fd, connection_t *conn);
-static void accept_callback(int fd, connection_t *conn);
-
-static void set_nonblocking(int fd) {
-  int flags = fcntl(fd, F_GETFL, 0);
-  if (flags == -1) return;
-  fcntl(fd, F_SETFL, flags | O_NONBLOCK);
-}
-
-static int epoll_add(int fd, uint32_t events, void *ptr) {
-  struct epoll_event ev;
-  bzero(&ev, sizeof(ev));
-  ev.events = events;
-  ev.data.ptr = ptr;
-  return epoll_ctl(g_epoll_fd, EPOLL_CTL_ADD, fd, &ev);
-}
-
-static int epoll_mod(int fd, uint32_t events, void *ptr) {
-  struct epoll_event ev;
-  bzero(&ev, sizeof(ev));
-  ev.events = events;
-  ev.data.ptr = ptr;
-  return epoll_ctl(g_epoll_fd, EPOLL_CTL_MOD, fd, &ev);
-}
-
-static connection_t *connection_new(int fd) {
-  connection_t *conn = (connection_t *)calloc(1, sizeof(connection_t));
-  if (!conn) return NULL;
-  conn->fd = fd;
-  conn->read_cb = read_callback;
-  conn->write_cb = write_callback;
-  conn->accept_cb = accept_callback;
-  return conn;
-}
-
-static void connection_free(connection_t *conn) {
-  if (!conn) return;
-  if (conn->fd >= 0) {
-    epoll_ctl(g_epoll_fd, EPOLL_CTL_DEL, conn->fd, NULL);
-    close(conn->fd);
-    conn->fd = -1;
+```c
+while (1) {
+  int client_fd = accept(fd, (struct sockaddr *)&client_addr, &client_len);
+  if (client_fd == -1) {
+    if (errno == EAGAIN || errno == EWOULDBLOCK) break;
+    if (errno == EINTR) continue;
+    perror("accept");
+    break;
   }
-  free(conn);
-}
+  set_nonblocking(client_fd);
 
-static void accept_callback(int fd, connection_t *conn) {
-  (void)conn;
-  while (1) {
-    struct sockaddr_in client_addr;
-    socklen_t client_len = sizeof(client_addr);
-    int client_fd = accept(fd, (struct sockaddr *)&client_addr, &client_len);
-    if (client_fd == -1) {
-      if (errno == EAGAIN || errno == EWOULDBLOCK) break;
-      if (errno == EINTR) continue;
-      perror("accept");
-      break;
-    }
-    set_nonblocking(client_fd);
-
-    connection_t *client_conn = connection_new(client_fd);
-    if (!client_conn) {
-      close(client_fd);
-      continue;
-    }
-    if (epoll_add(client_fd, EPOLLIN, client_conn) == -1) {
-      perror("epoll_add");
-      connection_free(client_conn);
-      continue;
-    }
-    printf("Accepted fd=%d from %s:%d\n", client_fd,
-           inet_ntoa(client_addr.sin_addr), ntohs(client_addr.sin_port));
+  connection_t *client_conn = connection_new(client_fd);
+  if (!client_conn) {
+    close(client_fd);
+    continue;
   }
-}
-
-static void read_callback(int fd, connection_t *conn) {
-  if (conn->is_listening) {
-    conn->accept_cb(fd, conn);
-    return;
-  }
-
-  ssize_t n = read(fd, conn->read_buffer, BUFFER_SIZE);
-  if (n < 0) {
-    if (errno == EAGAIN || errno == EWOULDBLOCK) return;
-    if (errno == EINTR) return;
-    perror("read");
-    connection_free(conn);
-    return;
-  }
-  if (n == 0) {
-    printf("Client closed connection\n");
-    connection_free(conn);
-    return;
-  }
-
-  conn->read_buffer_len = (int)n;
-  printf("Received: %.*s\n", (int)n, conn->read_buffer);
-
-  // 把回显数据放进写缓冲区，再把关心的事件从 EPOLLIN 切到 EPOLLOUT
-  memcpy(conn->write_buffer, conn->read_buffer, (size_t)n);
-  conn->write_buffer_len = (int)n;
-  conn->write_offset = 0;
-  epoll_mod(fd, EPOLLOUT, conn);
-}
-
-static void write_callback(int fd, connection_t *conn) {
-  // 从上次写到的位置继续写：write 可能只写出去一部分
-  ssize_t n = write(fd, conn->write_buffer + conn->write_offset,
-                    conn->write_buffer_len - conn->write_offset);
-  if (n < 0) {
-    if (errno == EAGAIN || errno == EWOULDBLOCK) return;  // 发送缓冲区满，等下次 EPOLLOUT
-    if (errno == EINTR) return;                           // 被信号打断，重试
-    perror("write");
-    connection_free(conn);
-    return;
-  }
-  conn->write_offset += (int)n;
-  if (conn->write_offset < conn->write_buffer_len) {
-    return;  // 还没写完，继续等 EPOLLOUT
-  }
-
-  printf("Sent: %.*s\n", conn->write_buffer_len, conn->write_buffer);
-  conn->write_buffer_len = 0;
-  conn->write_offset = 0;
-  epoll_mod(fd, EPOLLIN, conn);  // 写完了，切回只关心可读
-}
-
-int main(void) {
-  g_epoll_fd = epoll_create1(0);
-  if (g_epoll_fd == -1) {
-    perror("epoll_create1");
-    return -1;
-  }
-  int server_fd = socket(AF_INET, SOCK_STREAM, 0);
-  if (server_fd == -1) {
-    perror("socket");
-    return -1;
-  }
-
-  struct sockaddr_in server_addr;
-  bzero(&server_addr, sizeof(server_addr));
-  server_addr.sin_family = AF_INET;
-  server_addr.sin_addr.s_addr = htonl(INADDR_ANY);
-  server_addr.sin_port = htons(SERVER_PORT);
-
-  int opt = 1;
-  if (setsockopt(server_fd, SOL_SOCKET, SO_REUSEADDR, &opt, sizeof(opt)) == -1) {
-    perror("setsockopt");
-    return -1;
-  }
-  if (bind(server_fd, (struct sockaddr *)&server_addr, sizeof(server_addr)) == -1) {
-    perror("bind");
-    return -1;
-  }
-  if (listen(server_fd, SOMAXCONN) == -1) {
-    perror("listen");
-    return -1;
-  }
-  set_nonblocking(server_fd);  // accept 要循环到 EAGAIN，监听 fd 必须非阻塞
-
-  connection_t *server_conn = connection_new(server_fd);
-  if (!server_conn) {
-    perror("connection_new");
-    return -1;
-  }
-  server_conn->is_listening = 1;
-  if (epoll_add(server_fd, EPOLLIN, server_conn) == -1) {
+  if (epoll_add(client_fd, EPOLLIN, client_conn) == -1) {
     perror("epoll_add");
-    return -1;
+    connection_free(client_conn);
+    continue;
   }
-
-  printf("Single-thread single-Reactor server listening on %d\n", SERVER_PORT);
-
-  struct epoll_event events[MAX_EVENTS];
-  while (1) {
-    int n = epoll_wait(g_epoll_fd, events, MAX_EVENTS, -1);
-    if (n < 0) {
-      if (errno == EINTR) continue;  // 被信号打断，继续等
-      perror("epoll_wait");
-      break;
-    }
-    for (int i = 0; i < n; i++) {
-      connection_t *conn = (connection_t *)events[i].data.ptr;
-      uint32_t ev = events[i].events;
-      // 一个连接同一时刻只关心 EPOLLIN 或 EPOLLOUT 之一，用 else if 避免
-      // read_cb 释放 conn 之后再去碰 write_cb
-      if (ev & EPOLLIN) {
-        conn->read_cb(conn->fd, conn);
-      } else if (ev & EPOLLOUT) {
-        conn->write_cb(conn->fd, conn);
-      } else if (ev & (EPOLLERR | EPOLLHUP)) {
-        connection_free(conn);
-      }
-    }
-  }
-
-  close(server_fd);
-  close(g_epoll_fd);
-  return 0;
 }
 ```
 
-编译（仓库里用 CMake，也可以直接 gcc）：
+**③ `read_callback` 和 `write_callback`**：读到的数据拷进写缓冲区，把关注事件切到 `EPOLLOUT`；写的时候从 `write_offset` 续写，写完再切回 `EPOLLIN`：
+
+```c
+// read_callback：读到数据后
+memcpy(conn->write_buffer, conn->read_buffer, (size_t)n);
+conn->write_buffer_len = (int)n;
+conn->write_offset = 0;
+epoll_mod(fd, EPOLLOUT, conn);
+
+// write_callback：从上次写到的位置继续
+ssize_t n = write(fd, conn->write_buffer + conn->write_offset,
+                  conn->write_buffer_len - conn->write_offset);
+if (n < 0) {
+  if (errno == EAGAIN || errno == EWOULDBLOCK) return;
+  if (errno == EINTR) return;
+  perror("write");
+  connection_free(conn);
+  return;
+}
+conn->write_offset += (int)n;
+if (conn->write_offset < conn->write_buffer_len) return;  // 还没写完
+conn->write_buffer_len = 0;
+conn->write_offset = 0;
+epoll_mod(fd, EPOLLIN, conn);  // 写完了，切回只关心可读
+```
+
+**④ 事件循环**：`epoll_wait` 拿到就绪事件，按事件类型调 `read_cb` / `write_cb`；用 `else if` 保证一个连接同一时刻只走一条分支，避免 `read_cb` 释放连接后又去碰 `write_cb`：
+
+```c
+int n = epoll_wait(g_epoll_fd, events, MAX_EVENTS, -1);
+if (n < 0) {
+  if (errno == EINTR) continue;
+  perror("epoll_wait");
+  break;
+}
+for (int i = 0; i < n; i++) {
+  connection_t *conn = (connection_t *)events[i].data.ptr;
+  uint32_t ev = events[i].events;
+  if (ev & EPOLLIN) {
+    conn->read_cb(conn->fd, conn);
+  } else if (ev & EPOLLOUT) {
+    conn->write_cb(conn->fd, conn);
+  } else if (ev & (EPOLLERR | EPOLLHUP)) {
+    connection_free(conn);
+  }
+}
+```
+
+完整文件里还有这些处理：`connection_new` 用 `calloc` 清零；`read` / `write` / `epoll_wait` 遇到 `EINTR` 不误关连接也不退出循环；`epoll_add` 失败时释放连接；`printf` 用 `%.*s` 按长度输出。
+
+编译（仓库里也配了 CMake，目标同名）：
 
 ```bash
-gcc -Wall -Wextra -Werror -O2 -o Reactor1 Reactor1.c
-./Reactor1
+gcc -Wall -Wextra -Werror -O2 -o single_thread-single_reactor single_thread-single_reactor.c
+./single_thread-single_reactor
 ```
 
 ## 跑起来看看
@@ -350,12 +203,14 @@ gcc -Wall -Wextra -Werror -O2 -o Reactor1 Reactor1.c
 
 ```text
 Single-thread single-Reactor server listening on 8080
-Accepted fd=5 from 127.0.0.1:54614
+Accepted fd=5 from 127.0.0.1:50362
 Received: hello reactor 0
 Sent: hello reactor 0
 Client closed connection
-Accepted fd=5 from 127.0.0.1:54618
+Accepted fd=5 from 127.0.0.1:50368
 Received: hello reactor 1
+Sent: hello reactor 1
+Client closed connection
 ...
 ```
 
@@ -364,7 +219,7 @@ Received: hello reactor 1
 - **为什么 fd 一直是 5？** 客户端每次 `close` 后，服务端读到 EOF 也 `close(5)`，fd 5 被释放；下一个连接进来，内核按「最小可用 fd」原则又把 5 分给它。不是连接没关，恰恰说明关了。
 - **`printf` 为什么用 `%.*s` 而不是 `%s`？** `read_buffer` 里只有 `read` 读到的字节，没有 `'\0'`；`%s` 会越界往后读，`%.*s` 用长度截断才安全。
 
-另外也用大包（200KB）和「连上但先不读」的慢客户端测过：`write` 一次写不完时，`write_offset` 记录进度，下一次 `EPOLLOUT` 从断点继续，不会丢数据。
+另外也用大包（200KB）、12 个并发连接和 20 次 RST 强制关闭测过：`write` 一次写不完时，`write_offset` 记录进度，下一次 `EPOLLOUT` 从断点继续，不会丢数据。
 
 ## 三种 Reactor 模型
 
@@ -378,7 +233,7 @@ Received: hello reactor 1
 | ② 单 Reactor 多线程 | 唯一的 Reactor 线程 | Reactor 线程读/写 + 线程池算业务 | IO 简单，业务并行 | IO 仍单线程；结果要投递回 Reactor 线程 |
 | ③ 多 Reactor 多线程（主从） | Main Reactor + N 个 Sub Reactor | 每个 Sub 线程管自己的连接 | IO 并行、扩展性好 | 结构复杂，要理清连接归属 |
 
-仓库里 `Reactor1.c` 是 ①；`Reactor2.c` 和 `Reactor3.c` 是 ③ 的两种写法；② 没有单独的文件，下一篇会讲清它的结构，以及为什么 Reactor2 其实不是 ②。
+仓库 `Reactor/` 目录下有四份实现：`single_thread-single_reactor.c` 是 ①，`single_reactor-multi_thread.c` 是 ②，`main_sub-reactor.c` 和 `main_sub-reactor-muduo.c` 是 ③ 的两种写法。接下来的三篇按 ② → ③ → ③ 的重构依次展开。
 
 ## 单线程 Reactor 最怕的事：在事件循环里阻塞
 
@@ -404,8 +259,8 @@ Received: hello reactor 1
 - **单线程单 Reactor** 用一个线程和一个 epoll 跑通全部流程，结构清晰、完全无锁，适合学习，也适合 Redis 那种「纯内存、命令都很快」的场景。
 - **它的边界是阻塞**：任何会「等」的操作都不能放进事件循环，这也是下一篇要引入多线程的原因。
 
-下一篇：单线程只有一个核，怎么把「读数据」和「处理数据」拆开？以及主从 Reactor 是怎么把 accept 和读写分到不同线程的。
+下一篇：单线程只有一个核，怎么把「读数据」和「处理数据」拆开？——单 Reactor 多线程。
 
 ---
 
-代码地址：<https://github.com/foolwei-code/netWorking-Tutorial/tree/main/netWorking-Programming>
+代码地址：<https://github.com/foolwei-code/netWorking-Tutorial/tree/main/netWorking-Programming/Reactor>

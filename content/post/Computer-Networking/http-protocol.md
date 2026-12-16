@@ -3,7 +3,7 @@ date = '2026-12-15T21:15:00+08:00'
 draft = false
 title = 'HTTP 协议：报文格式、长连接与流水线'
 summary = 'HTTP 是一个纯文本的请求-响应协议：请求行、头部、空行、正文，四段结构固定但长度不固定。看懂 CRLF 和 Content-Length 这两个「边界标记」，就明白为什么 HTTP 服务器必须用状态机解析；再看懂短连接、长连接和流水线，就明白为什么一个连接要维护读缓冲区、重置解析状态、还要做空闲超时'
-weight = 7
+weight = 8
 +++
 
 ## 从「回显」到「HTTP」：中间差了什么
@@ -205,4 +205,4 @@ This file is served with mmap + writev.
 
 ---
 
-代码地址：<https://github.com/foolwei-code/netWorking-Tutorial/tree/main/netWorking-Programming>
+代码地址：<https://github.com/foolwei-code/netWorking-Tutorial/tree/main/netWorking-Programming/HTTP-Server>

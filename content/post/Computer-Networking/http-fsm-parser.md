@@ -3,8 +3,10 @@ date = '2026-12-15T21:17:00+08:00'
 draft = false
 title = 'HTTP 服务器（三）：状态机解析与缓冲区的三个游标'
 summary = 'TCP 是字节流，一次 recv 可能只有半个请求，也可能粘着两个请求。HTTP 解析因此必须是一个「在缓冲区上逐步推进」的状态机：parse_line 负责切出一行，process_read 按 check_state 分发，read_idx / checked_idx / start_line 三个游标记录读到哪、解析到哪、当前行从哪开始。解析成功时记下的 request_len，是长连接和流水线能正确工作的关键'
-weight = 9
+weight = 10
 +++
+
+本文分析的 `parse_line` / `process_read` / `parse_request_line` 等函数都在 [`HTTP-Server/http_server.c`](https://github.com/foolwei-code/netWorking-Tutorial/blob/main/netWorking-Programming/HTTP-Server/http_server.c) 里，完整代码见仓库。
 
 ## 一次 recv 不等于一个请求
 
@@ -65,7 +67,7 @@ static LINE_STATUS parse_line(http_conn_t *conn) {
 - `LINE_OPEN`：还没遇到行尾，数据不够，回去等下一次 `EPOLLIN`。**注意 `checked_idx` 停在当前位置没动**，下次进来从断点继续扫，不会重复扫描。
 - `LINE_BAD`：遇到了单独的 `\r` 或单独的 `\n`（前一字节不是 `\r`）。HTTP 规定行尾必须是 CRLF，这种情况直接 `400`。
 
-有个细节容易写错：`\n` 分支里判断「前一字节是不是 `\r`」要写 `conn->checked_idx > 0`。原始代码写的是 `conn->checked_idx > 1`，当请求行以 `\n` 结尾且 `checked_idx == 1` 时会误判；虽然这种情况本身也是非法行（缺 `\r`），但条件写错会让边界行为变得不可预测。
+有个细节容易写错：`\n` 分支里判断「前一字节是不是 `\r`」要写 `conn->checked_idx > 0`，保证位于缓冲区第一个字节的 `\n` 不会去读 `read_buf[-1]`；写成 `> 1` 会漏判 `checked_idx == 1` 的情况，边界行为变得不可预测。
 
 还有一个容易忽略的点：**切出来的行和缓冲区是共享内存的**。`text = &conn->read_buf[conn->start_line]` 不是拷贝，解析函数里的 `*p++ = '\0'` 会直接改写 `read_buf`。所以 `parse_line` 必须保证「已经解析过的字节不会再被需要」——这就是为什么 `start_line` 每行都要前移。
 
@@ -233,7 +235,7 @@ static HTTP_CODE parse_headers(http_conn_t *conn, char *text) {
 - **HTTP/1.1 必须有 `Host`**：没见到 `Host:` 就 `400`。
 - **`Content-Length` 严格校验**：用 `strtol` 而不是 `atoi`。`atoi("abc")` 返回 0，`atoi("12abc")` 返回 12，都会把非法请求当合法处理；`strtol` 能拿到 `end` 指针，`end == value` 说明不是数字，`*end != '\0'` 说明后面还有垃圾，全部判 `400`。另外 `len > 100000000L` 防溢出（`int` 存不下更大的值）。
 - **`Transfer-Encoding` 直接回 501**：chunked 请求体的长度是运行时才知道的（每块带一个十六进制长度前缀），我们的 FSM 只按 `Content-Length` 切，不支持就明说，而不是错误地解析。
-- **头部顺序无关、字段名大小写不敏感**：用 `strncasecmp` 比较前缀，所以 `connection:`、`CONTENT-LENGTH:` 都能认；原始代码用 `else if` 链且值比较用 `strcasecmp`（要求值完全相等），`Connection: keep-alive, Upgrade` 这种列表值就识别不了，这里改成前缀匹配。
+- **头部顺序无关、字段名大小写不敏感**：用 `strncasecmp` 比较前缀，所以 `connection:`、`CONTENT-LENGTH:` 都能认；`Connection` 的值用前缀匹配，`Connection: keep-alive, Upgrade` 这种列表值也能识别。
 
 空行之后分两种：
 
@@ -258,7 +260,7 @@ static HTTP_CODE parse_content(http_conn_t *conn) {
 - **不调用 `parse_line`**：请求体是二进制，可能有 `\r\n`、单独的 `\n`、`\0`，按行读必然出错。所以 `process_read` 在 `CHECK_STATE_CONTENT` 状态直接走 `parse_content`，绕过行状态机。
 - **`request_len = body_offset + content_length`**：长连接下，缓冲区里可能还粘着下一个请求，响应发完后要按 `request_len` 把剩余字节保留下来。
 
-原始代码的 `parse_content` 用的是 `conn->read_idx - conn->checked_idx >= conn->content_length`，并且仍然在 `process_read` 的 `while` 循环里先调 `parse_line`——如果请求体不是以 `\r\n` 结尾（比如 `POST /echo` 发 `hello`），`parse_line` 返回 `LINE_OPEN` 直接 `break`，`parse_content` 根本执行不到，请求永远解析不出来。这就是「绕过行状态机」必须显式做的原因。
+`body_offset` 之所以单独记，是因为进入 `CHECK_STATE_CONTENT` 时 `checked_idx` 停在空行之后，但后面 `parse_line` 可能因为缓冲区里粘着下一个请求而继续移动；把请求体起点固定下来，`parse_content` 才能只用 `read_idx - body_offset` 数长度，不会被后面的字节干扰。
 
 ## HTTP_CODE 与响应的映射
 
@@ -394,7 +396,7 @@ static void read_callback(int fd, http_conn_t *conn) {
 4. **`iv` 和写状态清空**，并把 `epoll` 改回 `EPOLLIN`。
 5. **如果还有剩余字节，立刻递归调用 `process_request`**。因为那可能就是一个完整的请求，不需要等下一次 `EPOLLIN`（数据已经在了，等也等不来新的可读事件——内核缓冲区已经空了）。递归深度最多等于一次 `recv` 里粘着的请求个数，可控。
 
-原始代码的重置是「在 `write_callback` 里把所有字段清零，`read_idx = 0`」，直接把缓冲区里粘着的下一个请求也丢了；而且清零发生在 `conn_free` 之后（见上一篇的 UAF）。修正版把「该留多少」交给 `request_len`，把「清零」放到 `finish_response` 里只对活连接做。
+这一段的顺序也重要：先按 `request_len` 处理 leftover 并 `memmove`，再清零游标，最后才 `epoll_mod` 并递归解析。如果先把 `read_idx` 置 0，粘在缓冲区里的下一个请求就丢了。
 
 ## 用测试把边界钉死
 
@@ -405,17 +407,17 @@ static void read_callback(int fd, http_conn_t *conn) {
 | 拆包 | 把 `GET /hello.txt HTTP/1.1\r\nHost: x\r\n\r\n` 分两次 `send`，中间 `sleep` | 第一次 `LINE_OPEN` 不推进，第二次拼接后解析成功 |
 | CRLF 跨包 | 第一包以 `\r` 结尾，第二包以 `\n` 开头 | `parse_line` 的 `checked_idx + 1 == read_idx` 分支 |
 | 流水线 | 一次 `send` 两个完整请求 | `request_len` + `memmove` + 递归解析，收到两个响应且顺序正确 |
-| 超大头部 | 发 9KB 的 `X-Fill:` 头 | 缓冲区满 → 431，且连接被关 |
+| 超大头部 | 把 8KB 读缓冲填满仍没有完整请求头 | 缓冲区满 → 431，且连接被关 |
 | 非法 `%` 转义 | `GET /%zz HTTP/1.1` | `url_decode` 返回 -1 → 400 |
-| 单独 `\r` | 请求行里塞一个孤立 `\r` | `parse_line` 返回 `LINE_BAD` → 400 |
-| 非法 Content-Length | `Content-Length: abc` / `12abc` | `strtol` 校验 → 400 |
+| HTTP/1.1 缺 Host | 请求头里不写 `Host:` | 空行处校验失败 → 400 |
+| 非法 Content-Length | `Content-Length: abc` | `strtol` 校验失败 → 400 |
 | chunked | `Transfer-Encoding: chunked` | 501，连接关闭 |
 | 正文超限 | `Content-Length: 5000` | 413，连接关闭 |
-| 二进制正文 | `POST /echo` 发 1MB 随机字节 | 用 `sha256` 比对回显内容完全一致 |
+| 二进制文件 | `GET /big.bin`（1MB） | `mmap` + `writev` 完整返回，逐字节一致 |
 | 长连接连续 4 个请求 | 同一条连接依次发 4 个不同请求 | 状态重置正确、无串味 |
 | 30 并发 × 11 请求 | 30 个线程各自长连接循环 | 单线程 Reactor 不串连接、无泄漏 |
 
-跑出来全部 `PASS`（完整的 35 项输出见上一篇末尾）。
+跑出来全部 `PASS`（完整的 37 项输出见上一篇末尾）。
 
 ## 小结
 
@@ -429,4 +431,4 @@ static void read_callback(int fd, http_conn_t *conn) {
 
 ---
 
-代码地址：<https://github.com/foolwei-code/netWorking-Tutorial/tree/main/netWorking-Programming>
+代码地址：<https://github.com/foolwei-code/netWorking-Tutorial/tree/main/netWorking-Programming/HTTP-Server>
