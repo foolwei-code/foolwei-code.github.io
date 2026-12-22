@@ -92,8 +92,10 @@ jobs:
           path: ${{ runner.temp }}/hugo_cache
           key: ${{ steps.cache-restore.outputs.cache-primary-key }}
       - name: Ensure Gitalk comment issues exist
+        continue-on-error: true
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          PYTHONIOENCODING: utf-8
         run: python3 .github/scripts/init_gitalk_issues.py ./public
       - name: Upload artifact
         uses: actions/upload-pages-artifact@v5

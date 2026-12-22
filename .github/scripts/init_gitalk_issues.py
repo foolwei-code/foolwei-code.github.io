@@ -17,6 +17,14 @@ import urllib.error
 import urllib.request
 from urllib.parse import urlsplit
 
+# CI 环境中 stdout/stderr 编码可能是 ASCII，打印中文标题时会抛 UnicodeEncodeError，
+# 导致整条部署流程失败。这里强制改为 UTF-8。
+try:
+    sys.stdout.reconfigure(encoding="utf-8")
+    sys.stderr.reconfigure(encoding="utf-8")
+except Exception:
+    pass
+
 SITE_DIR = sys.argv[1] if len(sys.argv) > 1 else "public"
 TOKEN = os.environ.get("GITHUB_TOKEN")
 REPO = os.environ.get("GITHUB_REPOSITORY")
@@ -101,7 +109,12 @@ def main():
     if not pages:
         return 0
 
-    issues = existing_issues()
+    try:
+        issues = existing_issues()
+    except (urllib.error.HTTPError, urllib.error.URLError) as e:
+        # 读取已有 Issue 失败时不要中断部署，宁可这次不初始化评论区
+        print(f"读取已有评论 Issue 失败，跳过评论 Issue 初始化: {e}")
+        return 0
     by_label = {}
     for issue, names in issues:
         for name in names:
@@ -117,11 +130,18 @@ def main():
         old_label = urlsplit(url).path
         old_issue = by_label.get(old_label)
         if old_issue:
-            api(
-                "PATCH",
-                f"/repos/{REPO}/issues/{old_issue['number']}",
-                {"labels": [LABEL, gid]},
-            )
+            try:
+                api(
+                    "PATCH",
+                    f"/repos/{REPO}/issues/{old_issue['number']}",
+                    {"labels": [LABEL, gid]},
+                )
+            except (urllib.error.HTTPError, urllib.error.URLError) as e:
+                body = ""
+                if isinstance(e, urllib.error.HTTPError):
+                    body = e.read().decode("utf-8", "ignore")
+                print(f"迁移失败: {title} ({old_label} -> {gid}): {e} {body}")
+                continue
             by_label[gid] = old_issue
             migrated += 1
             print(f"已迁移旧评论 Issue: {title} ({old_label} -> {gid})")
@@ -141,6 +161,8 @@ def main():
         except urllib.error.HTTPError as e:
             body = e.read().decode("utf-8", "ignore")
             print(f"创建失败: {title} ({gid}): {e.code} {body}")
+        except urllib.error.URLError as e:
+            print(f"创建失败: {title} ({gid}): {e}")
     print(f"共创建 {created} 个、迁移 {migrated} 个评论 Issue")
     return 0
 
