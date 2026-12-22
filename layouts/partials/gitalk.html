@@ -1,0 +1,39 @@
+{{- if .Site.Params.enableGitalk -}}
+{{- $gitalk := .Site.Params.gitalk -}}
+{{- $owner := $gitalk.owner -}}
+{{- $admin := $gitalk.admin | default $owner -}}
+{{- if not (reflect.IsSlice $admin) -}}{{- $admin = slice $admin -}}{{- end -}}
+{{- $labels := $gitalk.labels | default "Gitalk" -}}
+{{- if not (reflect.IsSlice $labels) -}}{{- $labels = slice $labels -}}{{- end -}}
+{{- /*
+  Gitalk 用「labels + id」作为 GitHub Issue 的标签来定位每篇文章的评论区，
+  而 GitHub 标签名最长 50 个字符。原来直接用 location.pathname，
+  中文/较长的路径（URL 编码后）超过 50 字符，Gitalk 无法创建对应 Issue，
+  于是所有新文章的评论区都显示「未找到相关的 Issues」。
+  这里改用页面相对链接的 md5（32 位十六进制、纯 ASCII）作为 id。
+*/ -}}
+{{- $id := md5 .RelPermalink -}}
+<div id="gitalk-container" class="gitalk-container"
+  data-gitalk-id="{{ $id }}"
+  data-gitalk-title="{{ .Title }}"
+  data-gitalk-url="{{ .Permalink }}"></div>
+<link rel="stylesheet" href='{{ "css/gitalk.css" | absURL }}'>
+<script src='{{ "js/gitalk.min.js" | absURL }}'></script>
+<script>
+  var gitalk = new Gitalk({
+    clientID: {{ $gitalk.clientID | jsonify | safeJS }},
+    clientSecret: {{ $gitalk.clientSecret | jsonify | safeJS }},
+    repo: {{ $gitalk.repo | jsonify | safeJS }},
+    owner: {{ $owner | jsonify | safeJS }},
+    admin: {{ $admin | jsonify | safeJS }},
+    labels: {{ $labels | jsonify | safeJS }},
+    id: {{ $id | jsonify | safeJS }},
+    number: {{ $gitalk.number | default -1 }},
+    perPage: {{ $gitalk.perPage | default 10 }},
+    pagerDirection: {{ $gitalk.pagerDirection | default "last" | jsonify | safeJS }},
+    createIssueManually: {{ if $gitalk.createIssueManually }}true{{ else }}false{{ end }},
+    distractionFreeMode: {{ if $gitalk.distractionFreeMode }}true{{ else }}false{{ end }}
+  });
+  gitalk.render('gitalk-container');
+</script>
+{{- end -}}

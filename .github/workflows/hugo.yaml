@@ -8,6 +8,7 @@ permissions:
   contents: read
   pages: write
   id-token: write
+  issues: write
 concurrency:
   group: pages
   cancel-in-progress: false
@@ -90,6 +91,10 @@ jobs:
         with:
           path: ${{ runner.temp }}/hugo_cache
           key: ${{ steps.cache-restore.outputs.cache-primary-key }}
+      - name: Ensure Gitalk comment issues exist
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: python3 .github/scripts/init_gitalk_issues.py ./public
       - name: Upload artifact
         uses: actions/upload-pages-artifact@v5
         with:

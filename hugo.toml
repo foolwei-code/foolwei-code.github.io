@@ -53,9 +53,10 @@ enableGitalk = true
   repo = "foolwei-code.github.io"
   owner = "foolwei-code"
   admin = "foolwei-code"
-  id = "location.pathname"
-  labels = "gitalk"
+  # 评论区的 issue 标签：id 由页面路径的 md5 计算，见 layouts/partials/gitalk.html
+  labels = "Gitalk"
   perPage = 30
   pagerDirection = "last"
-  createIssueManually = true
+  # 由 GitHub Action 自动为每篇文章创建 issue，无需手动初始化
+  createIssueManually = false
   distractionFreeMode = false
