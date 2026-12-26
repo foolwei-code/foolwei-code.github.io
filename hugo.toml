@@ -1,6 +1,6 @@
 baseURL = "https://foolwei-code.github.io/"
 languageCode = 'zh-cn'
-title = "Konger's blog"
+title = "Saul-Wei's blog"
 theme = 'github-style'
 pygmentsCodeFences = true
 pygmentsUseClasses = true
@@ -12,7 +12,7 @@ pygmentsUseClasses = true
       unsafe = true
 
 [params]
-  author = 'Konger'
+  author = 'Saul Wei'
   description = 'In solitude, where we are least alone.'
   github = 'foolwei-code'
   email = '3288529254@qq.com'
