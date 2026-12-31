@@ -4,5 +4,5 @@ draft = false
 title = 'Ai Agent'
 summary = 'AI Agent 专栏'
 description = '该专栏会介绍关于如何使用Agent的知识'
-image = '/images/Ai-Agent.png'
+image = '/images/Ai-Agent.webp'
 +++
